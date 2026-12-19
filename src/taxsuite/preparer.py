@@ -22,7 +22,7 @@ import shutil
 import zipfile
 from pathlib import Path
 
-from . import config, extract, family, filing, ifta, insights, ledger, paperless, summary
+from . import config, extract, family, filing, highlights, ifta, insights, ledger, paperless, summary
 
 SECTIONS = [
     ("01-Income", "Income forms"),
@@ -103,7 +103,7 @@ def spreadsheets(year: int) -> dict[str, bytes]:
 
 
 DETAIL_FIELDS = ["file", "section", "folder", "paperless_id", "title", "type", "tax_year", "payer", "people",
-                 "tags", "date", "added", "pages", "original_name", "size_bytes", "sha256"]
+                 "tags", "date", "added", "pages", "original_name", "size_bytes", "sha256", "highlight", "highlight_note"]
 
 
 def add_details(year: int, docs: list[dict]) -> str | None:
@@ -113,6 +113,7 @@ def add_details(year: int, docs: list[dict]) -> str | None:
         note = None
     except paperless.PaperlessError as exc:
         known, note = {}, f"Paperless details were not added ({exc})."
+    marks = highlights.load(year)
     for d in docs:
         data = d["path"].read_bytes()
         info = known.get(hashlib.md5(data).hexdigest(), {})
@@ -124,7 +125,11 @@ def add_details(year: int, docs: list[dict]) -> str | None:
             "payer": info.get("payer", ""), "people": ", ".join(info.get("people", [])),
             "tags": ", ".join(info.get("tags", [])), "date": info.get("date", ""), "added": info.get("added", ""),
             "pages": info.get("pages") or "", "original_name": info.get("original_name", ""),
-            "size_bytes": len(data), "sha256": _sha(data)}
+            "size_bytes": len(data), "sha256": _sha(data), "highlight": "", "highlight_note": ""}
+        hl = marks.get(f"doc:{info.get('paperless_id')}") if info else None
+        if hl:
+            d["details"]["highlight"] = highlights.COLORS.get(hl["color"], "")
+            d["details"]["highlight_note"] = hl.get("note", "")
         if info:
             who = f" ({d['details']['people']})" if d["details"]["people"] else ""
             d["label"] = f"{d['details']['type']} - {d['details']['title']}{who}"
@@ -177,6 +182,10 @@ def cover_html(year: int, docs: list[dict], sheets: list[str], skipped: dict[str
         open_items.append(f"{pending} amount(s) read from documents were not yet checked by the owner, so they are not in this packet.")
     open_items += missing
     open_html = "".join(f"<li>{e(x)}</li>" for x in open_items) or "<li>Nothing noted.</li>"
+    hl_rows = "".join(f"<tr><td>{e(highlights.COLORS[h['color']])}</td><td>{e(h.get('title', ''))}</td>"
+                      f"<td>{e(h.get('note', ''))}</td></tr>" for h in highlights.open_items(year))
+    flagged = (f"<h2>Highlighted by the owner</h2><table><tr><th>Mark</th><th>Item</th><th>Note</th></tr>{hl_rows}</table>"
+               if hl_rows else "")
     return f"""<!doctype html><html><head><meta charset="utf-8"><title>Tax year {year} packet</title>
 <style>body,h1,h2,h3{{font-family:sans-serif}}body{{font-size:11pt}}table{{border-collapse:collapse;width:100%}}
 td,th{{border-bottom:1px solid #ccc;padding:3px 6px;text-align:left}}h3{{margin:.8em 0 .2em}}</style></head><body>
@@ -187,7 +196,7 @@ The amounts below were checked against the paper forms and approved by the owner
 entering a return, not a tax calculation. The PDF has a bookmark for every document; the original
 files and spreadsheet (CSV) copies of the logs are in the same ZIP file.</p>
 <h2>Still open</h2><ul>{open_html}</ul>
-<h2>Approved amounts</h2><table><tr><th>Form</th><th>Box</th><th>Person</th><th style='text-align:right'>Amount</th></tr>
+{flagged}<h2>Approved amounts</h2><table><tr><th>Form</th><th>Box</th><th>Person</th><th style='text-align:right'>Amount</th></tr>
 {amount_rows}</table>
 <h2>Documents</h2>{contents or '<p>No documents in the year folders yet.</p>'}
 <h2>Spreadsheets</h2><ul>{''.join(f'<li>{e(s)}</li>' for s in sheets)}</ul>

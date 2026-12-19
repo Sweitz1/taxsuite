@@ -55,6 +55,8 @@ DEFAULTS = {
     "docassemble": False,
     "docuseal": False,
     "all_menus": False,
+    "auto_sort": True,
+    "auto_sort_ai": True,
     "ollama_url": "http://127.0.0.1:11434",
     "ollama_model": "llama3.2:1b",       # fast model for sorting receipts
     "assistant_model": "lfm3:1.7b",      # reasoning model (thinking + tools) for Hermes

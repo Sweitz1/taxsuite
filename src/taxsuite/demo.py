@@ -124,7 +124,42 @@ def seed() -> list[str]:
     check(perdiem.add_trip(year, f"{year}-01-15", f"{year}-01-18", "Columbus run (sample)"))
     check(perdiem.add_trip(year, f"{year}-04-22", f"{year}-04-24", "Louisville run (sample)"))
     check(insights.add_trip(year, f"{year}-03-02", "Business", "Farm supply store and back (sample)", "38"))
+    _demo_receipts(year)
     return problems
+
+
+class _SampleScans:
+    """Stands in for Paperless in the demo: a few made-up receipt scans."""
+    def __init__(self, year):
+        self.docs = [
+            {"id": 901, "title": "Scan 0412", "year": year, "content":
+             f"PILOT TRAVEL CENTER (sample)\nDate: 10/14/{year}\nDIESEL 91.5 GAL\nTOTAL $356.76"},
+            {"id": 902, "title": "Scan 0413", "year": year, "content":
+             f"Rural King Supply (sample)\nMar 2, {year}\nHorse feed x4 72.00\nHay bale x10 60.00\nTotal 132.00"},
+            {"id": 903, "title": "Scan 0414", "year": year, "content":
+             f"Main Street Pharmacy (sample)\n{year}-06-21\nRx copay\nTotal 25.00"},
+            {"id": 904, "title": "Scan 0415", "year": year, "content":
+             f"CAT Scale (sample)\n04/22/{year}\nScale ticket\nTotal 14.50"},
+        ]
+
+    def untyped_documents(self, limit):
+        return self.docs
+
+    def get_document(self, doc_id):
+        return {"document_type": None, "created": None, "custom_fields": []}
+
+    def sort_document(self, *args):
+        pass
+
+    def restore_document(self, *args):
+        pass
+
+
+def _demo_receipts(year: int) -> None:
+    from . import highlights, receipts
+    receipts.auto_sort(asker=lambda text: None, client=_SampleScans(year))
+    highlights.set_highlight(year, "doc:903", "red", "Can medical copays be deducted?", "Main Street Pharmacy receipt")
+    highlights.set_highlight(year, "doc:901", "yellow", "Check gallons against the IFTA log", "Pilot fuel receipt")
 
 
 def run(argv=None) -> int:

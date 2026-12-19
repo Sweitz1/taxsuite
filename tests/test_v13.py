@@ -26,7 +26,7 @@ class V13Tests(unittest.TestCase):
             p = self.run_py(code, env)
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(p.stdout.splitlines()[0], "[]")  # every sample entry was accepted
-            self.assertEqual(p.stdout.splitlines()[1], "7")  # 4 read + 3 by hand
+            self.assertEqual(p.stdout.splitlines()[1], "11")  # 4 read + 3 by hand + 4 sorted receipts
             self.assertFalse((Path(home) / ".config" / "taxsuite").exists())
             self.assertFalse((Path(home) / "TaxVault").exists())
             self.assertTrue((Path(home) / ".local" / "share" / "taxsuite-demo" / "TaxVault").is_dir())

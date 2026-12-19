@@ -18,7 +18,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, ai, backup, config, docassemble, extract, family, filing, preparer, hermes, insights, ifta, interview, perdiem, records, tls, ledger, paperless, stack, summary, vault
+from . import __version__, ai, backup, config, docassemble, extract, family, filing, highlights, preparer, receipts, hermes, insights, ifta, interview, perdiem, records, tls, ledger, paperless, stack, summary, vault
 
 SESSION_HOURS = 12
 MAX_UPLOAD = 60 * 1024 * 1024
@@ -38,6 +38,7 @@ NAV_SIMPLE = [("/", "Home"), ("/documents", "Add papers"), ("/review", "Check nu
 MORE = [
     ("Papers and numbers", [("/documents", "Documents", "Add papers and see them by category"),
                             ("/capture", "Phone camera", "Snap a receipt with your phone"),
+                            ("/receipts", "Receipts", "Sorted automatically by date and type, with highlights"),
                             ("/checklist", "Checklist", "Which papers you still need this year"),
                             ("/review", "Check numbers", "Amounts read from your forms, waiting for you"),
                             ("/deductions", "Deductions", "Receipts and amounts you typed in"),
@@ -221,7 +222,7 @@ class Handler(BaseHTTPRequestHandler):
                   "/review": self.review, "/income": self.income, "/deductions": self.deductions,
                   "/ledger": self.ledger, "/mileage": self.mileage, "/ifta": self.ifta_page, "/trucks": self.trucks_page, "/farm": self.farm_page, "/renewals": self.renewals_page,
                   "/keep": self.keep_page,
-                  "/equipment": self.equipment_page, "/more": self.more_page, "/capture": self.capture_page, "/ready": self.ready_page, "/signing": self.signing_page, "/summary": self.summary, "/summary.pdf": self.summary_pdf, "/backups": self.backups, "/settings": self.settings}
+                  "/equipment": self.equipment_page, "/receipts": self.receipts_page, "/more": self.more_page, "/capture": self.capture_page, "/ready": self.ready_page, "/signing": self.signing_page, "/summary": self.summary, "/summary.pdf": self.summary_pdf, "/backups": self.backups, "/settings": self.settings}
         if path in routes:
             return routes[path](sess)
         self.send("<h1>Not found</h1>", 404)
@@ -247,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
                    "/paperless-setup": self.act_paperless_setup, "/read-numbers": self.act_read,
                    "/by-hand": self.act_by_hand, "/interview": self.act_interview,
                    "/ai-suggest": self.act_ai_suggest, "/admin": self.act_admin, "/da-install": self.act_da_install, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/perdiem": self.act_perdiem, "/ifta": self.act_ifta, "/trucks": self.act_trucks, "/farm": self.act_farm, "/renewals": self.act_renewals,
-                   "/people": self.act_people, "/ready": self.act_ready, "/packet": self.act_packet, "/family-link": self.act_family_link, "/pull-model": self.act_pull_model, "/https": self.act_https,
+                   "/people": self.act_people, "/ready": self.act_ready, "/packet": self.act_packet, "/receipts": self.act_receipts, "/highlight": self.act_highlight, "/family-link": self.act_family_link, "/pull-model": self.act_pull_model, "/https": self.act_https,
                    "/equipment": self.act_equipment, "/estimated": self.act_estimated, "/capture": self.act_capture, "/ledger": self.act_ledger, "/summary": self.act_summary}
         if path in actions:
             return actions[path](form, sess)
@@ -340,7 +341,7 @@ on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></
         year = self.year()
         counts = vault.summary(year) if (config.vault_path() / str(year)).exists() else []
         total = sum(r["count"] for r in counts)
-        notes = self.backup_warning() + filing.deadline_reminders() + family.renewal_reminders() + records.reminders() + insights.missing_documents(year)
+        notes = self.backup_warning() + highlights.reminders(year) + filing.deadline_reminders() + family.renewal_reminders() + records.reminders() + insights.missing_documents(year)
         season = insights.season_reminder()
         alerts = ""
         if season or notes:
@@ -365,7 +366,7 @@ on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></
             health_line = '<p class="ok"><b>&#10003; Everything is running.</b></p>'
         steps = f"""<div class="steps">
 <a class="step" href="/documents?year={year}"><span class="n">1</span><b>Add papers</b>
-<p><span class="big">{total}</span> papers for {year}</p><p>Scan, upload or snap a photo.</p></a>
+<p><span class="big">{total}</span> papers for {year}</p><p>Scan, upload or snap a photo. Receipts sort themselves.</p></a>
 <a class="step" href="/review?year={year}"><span class="n">2</span><b>Check numbers</b>
 <p><span class="big {"warn" if pending else ""}">{pending}</span> waiting for you</p><p>Compare each amount with the paper.</p></a>
 <a class="step" href="/income?year={year}"><span class="n">3</span><b>See my totals</b>
@@ -493,6 +494,7 @@ checklist. Nothing is removed from the checklist if you change an answer later.<
         pending = [i for i in items if i.get("status") == "pending" and i.get("form") != ai.FORM]
         suggestions = [i for i in items if i.get("status") == "pending" and i.get("form") == ai.FORM]
         host = (self.headers.get("Host") or "localhost").split(":")[0]
+        marks = highlights.load(year)
         rows = ""
         for i in pending:
             doc = esc(i.get("document", ""))
@@ -500,14 +502,16 @@ checklist. Nothing is removed from the checklist if you change an answer later.<
                 doc = (f'<a href="http://{esc(host)}:8000/documents/{int(i["doc_id"])}/details" '
                        f'target="_blank" rel="noopener">{doc}</a>')
             note = f'<br><span class="warn">{esc(i["note"])}</span>' if i.get("note") else ""
-            rows += (f"<tr><td>{doc}<br><span class='mute'>{esc(i.get('form', ''))}</span></td>"
+            hl = marks.get("item:" + i["id"])
+            rows += (f"<tr{self.hl_style(hl)}><td>{doc}<br><span class='mute'>{esc(i.get('form', ''))}</span></td>"
                      f"<td>{esc(i.get('field', ''))}{note}</td><td>"
                      f'<form method="post" action="/review?year={year}" class="inline">{self.csrf(sess)}'
                      f'<input type="hidden" name="id" value="{esc(i["id"])}">'
                      f'<input name="value" value="{esc(i.get("value", ""))}" size="11" inputmode="decimal"> '
                      f'{self.person_select(current=i.get("person", ""))} '
                      f'<button name="do" value="approve">Approve</button> '
-                     f'<button name="do" value="reject" class="plain">Reject</button></form></td></tr>')
+                     f'<button name="do" value="reject" class="plain">Reject</button></form>'
+                     f'{self.hl_widget(sess, "item:" + i["id"], i.get("document", "") + ", " + i.get("field", ""), hl, "/review")}</td></tr>')
         done = len(items) - len(pending)
         body = f"""<div class="card"><p>Amounts read from your W-2, 1099 and SSA-1099 documents wait here.
 Compare each one with the paper form, fix it if needed, then approve it. Only approved amounts appear on the
@@ -526,17 +530,17 @@ blurry scans. Check every amount.</p></div>{self.ai_section(sess, year, suggesti
                               for t in ai.RECEIPT_TYPES)
             doc = (f'<a href="http://{esc(host)}:8000/documents/{int(i["doc_id"])}/details" target="_blank" '
                    f'rel="noopener">{esc(i.get("document", ""))}</a>')
-            rows += (f'<tr><td>{doc}</td><td><form method="post" action="/ai-review?year={year}" class="inline">'
+            rows += (f'<tr><td>{doc}<br><span class="mute">{esc(i.get("field", ""))}</span></td><td><form method="post" action="/ai-review?year={year}" class="inline">'
                      f'{self.csrf(sess)}<input type="hidden" name="id" value="{esc(i["id"])}">'
                      f'<select name="category">{options}</select> <input name="value" value="{esc(i.get("value", ""))}" '
                      f'size="10" placeholder="total" inputmode="decimal"> <button name="do" value="approve">Approve</button> '
                      f'<button name="do" value="reject" class="plain">Reject</button></form></td></tr>')
-        return f"""<div class="card"><h2>Receipt suggestions from the local AI</h2>
-<p>The local AI looks at documents that have no type yet and suggests a receipt type and total. Approving sets
-the type in Paperless and adds the total to Deductions. The AI runs only on this Pi and cannot change anything
-by itself.</p><p>{self.button(sess, "/ai-suggest", "Ask the local AI about new documents")}</p>{self.job_note("ai")}
-<table><tr><th>Document</th><th>Suggestion</th></tr>
-{rows or "<tr><td colspan=2 class='mute'>No suggestions waiting.</td></tr>"}</table>
+        return f"""<div class="card"><h2>Receipt totals to approve</h2>
+<p>New receipts are sorted by themselves: their type, date and tax year are set in Paperless (see
+<a href="/receipts?year={year}">Receipts</a>). Their totals wait here. Approving adds the total to Deductions.</p>
+<p>{self.button(sess, "/receipts", "Sort new receipts now", {"do": "sort", "back": "review"})}</p>{self.job_note("sort")}
+<table><tr><th>Document</th><th>Type and total</th></tr>
+{rows or "<tr><td colspan=2 class='mute'>No receipt totals waiting.</td></tr>"}</table>
 <p class="mute">It looks at up to {ai.MAX_PER_RUN} documents each time. On the Pi each one takes about 10 to 60 seconds.</p></div>"""
 
     def totals_table(self, sess, groups: list[dict]) -> str:
@@ -958,6 +962,83 @@ income is from farming, there is a single January payment instead. Check state d
 <table><tr><th>Date</th><th>To</th><th>Quarter</th><th style="text-align:right">Amount</th><th>Confirmation</th><th></th></tr>
 {rows or "<tr><td colspan=6 class=mute>None recorded.</td></tr>"}</table></div>"""
 
+    def hl_style(self, hl: dict | None) -> str:
+        return f' style="background:{highlights.CSS[hl["color"]]};color:#1d2330"' if hl else ""
+
+    def hl_widget(self, sess, key: str, title: str, hl: dict | None, back: str) -> str:
+        options = '<option value="">No highlight</option>' + "".join(
+            f'<option value="{c}" {"selected" if hl and hl["color"] == c else ""}>{esc(label)}</option>'
+            for c, label in highlights.COLORS.items())
+        label = esc(highlights.COLORS[hl["color"]]) + (f": {esc(hl['note'])}" if hl.get("note") else "") if hl else "Highlight"
+        return (f'<details><summary class="mute">{label}</summary>'
+                f'<form method="post" action="/highlight?year={self.year()}">{self.csrf(sess)}'
+                f'<input type="hidden" name="key" value="{esc(key)}"><input type="hidden" name="title" value="{esc(title[:200])}">'
+                f'<input type="hidden" name="back" value="{esc(back)}"><select name="color">{options}</select> '
+                f'<input name="note" value="{esc(hl.get("note", "") if hl else "")}" placeholder="Note (optional)" size="22"> '
+                f'<button class="plain">Save</button></form></details>')
+
+    def receipts_page(self, sess):
+        year = self.year()
+        kind = self.query().get("type", "")
+        if kind not in ai.RECEIPT_TYPES:
+            kind = ""
+        marks = highlights.load(year)
+        host = (self.headers.get("Host") or "localhost").split(":")[0]
+        rows = ""
+        for e in receipts.receipts(year, kind):
+            key = f"doc:{e['doc_id']}"
+            hl = marks.get(key)
+            snip = e.get("snippet") or {}
+            text = highlights.marked(snip.get("text", ""), snip.get("marks", []))
+            doc = (f'<a href="http://{esc(host)}:8000/documents/{int(e["doc_id"])}/details" target="_blank" '
+                   f'rel="noopener">{esc(e["title"])}</a>')
+            rows += (f'<tr{self.hl_style(hl)}><td>{esc(e.get("date") or "no date")}</td><td>{esc(e["type"])}</td>'
+                     f'<td style="text-align:right">{esc(e.get("total") or "")}</td><td>{doc}'
+                     f'<details><summary class="mute">What was read (by {esc(e.get("how", ""))})</summary>'
+                     f'<pre style="white-space:pre-wrap;font-size:.85rem">{text}</pre></details>'
+                     f'{self.hl_widget(sess, key, e["title"], hl, "/receipts")}</td><td>'
+                     f'{self.button(sess, "/receipts", "Undo", {"do": "undo", "doc": e["doc_id"]}, plain=True)}</td></tr>')
+        types = '<option value="">All types</option>' + "".join(
+            f'<option {"selected" if t == kind else ""}>{esc(t)}</option>' for t in ai.RECEIPT_TYPES)
+        on = config.load_settings().get("auto_sort", True)
+        body = f"""<div class="card"><p>New receipts sort themselves {"every 15 minutes" if on else "(turned off in Settings)"}:
+the date, the type and the tax year are read and set in Paperless, so each receipt lands in the right year and
+folder. The <mark>highlighted</mark> words show what was read. Totals are not counted until you approve them on
+<a href="/review?year={year}">Check numbers</a>. Undo puts a receipt back the way it was.</p>
+<p>{self.button(sess, "/receipts", "Sort new receipts now", {"do": "sort"})}</p>{self.job_note("sort")}
+<form method="get" action="/receipts"><input type="hidden" name="year" value="{year}"><select name="type">{types}</select>
+<button class="plain">Show</button></form>
+<table><tr><th>Date</th><th>Type</th><th style="text-align:right">Total</th><th>Receipt</th><th></th></tr>
+{rows or "<tr><td colspan=5 class='mute'>No receipts sorted for this year yet.</td></tr>"}</table>
+<p class="mute">Highlight: yellow = check this, red = ask my preparer (listed on the packet cover), green = checked.</p></div>"""
+        self.page("Receipts", body, sess)
+
+    def act_receipts(self, form, sess):
+        year = self.year()
+        back = "/review" if form.get("back") == "review" else "/receipts"
+        if form.get("do") == "undo" and form.get("doc", "").isdigit():
+            try:
+                msg = receipts.undo(year, int(form["doc"]))
+            except paperless.PaperlessError as exc:
+                msg = str(exc)
+            return self.redirect(f"/receipts?year={year}", msg)
+
+        def sort():
+            r = receipts.auto_sort()
+            return (f"Looked at {r['looked_at']} new document(s): sorted {r['sorted']}, "
+                    f"{r['unsure']} unsure (sort those in Paperless), {r['not_receipts']} not receipts.")
+        run_job("sort", sort)
+        self.redirect(f"{back}?year={year}", "Sorting new receipts.")
+
+    def act_highlight(self, form, sess):
+        year = self.year()
+        msg = highlights.set_highlight(year, form.get("key", ""), form.get("color", ""), form.get("note", ""),
+                                       form.get("title", ""))
+        back = form.get("back", "/receipts")
+        if back not in ("/receipts", "/review"):
+            back = "/receipts"
+        self.redirect(f"{back}?year={year}", msg)
+
     def more_page(self, sess):
         year = self.year()
         cards = "".join(
@@ -1160,6 +1241,8 @@ passphrase in KeePassXC. Drives found now: {esc(", ".join(backup.usb_drives()) o
         body = f"""<div class="card"><form method="post" action="/settings?year={self.year()}">{self.csrf(sess)}
 <p><label><input type="checkbox" name="docassemble" {"checked" if s["docassemble"] else ""}> Run Docassemble
 (uses about 2 GB of memory)</label></p>
+<p><label><input type="checkbox" name="auto_sort" {"checked" if s.get("auto_sort", True) else ""}> Sort new receipts
+by themselves (type, date and tax year; totals still wait for you)</label></p>
 <p><label><input type="checkbox" name="all_menus" {"checked" if s.get("all_menus") else ""}> Show every page in the
 menu (instead of the short menu with More)</label></p>
 <p><label><input type="checkbox" name="docuseal" {"checked" if s["docuseal"] else ""}> Run DocuSeal for signing
@@ -1479,6 +1562,7 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
         s["docassemble"] = form.get("docassemble") == "on"
         s["docuseal"] = form.get("docuseal") == "on"
         s["all_menus"] = form.get("all_menus") == "on"
+        s["auto_sort"] = form.get("auto_sort") == "on"
         tz = form.get("timezone", "").strip()
         if re.fullmatch(r"[A-Za-z_]+(/[A-Za-z_+-]+)*", tz):
             s["timezone"] = tz
@@ -1503,6 +1587,20 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
         self.redirect(f"/settings?year={self.year()}", "Setting up Paperless.")
 
 
+def sort_loop(every: int = 900) -> None:
+    """Sort new receipts every 15 minutes while the panel runs (when turned on in Settings)."""
+    while True:
+        time.sleep(every)
+        if config.DEMO or not config.load_settings().get("auto_sort", True):
+            continue
+        try:
+            if paperless.ready():
+                JOBS["sort"] = {"state": "done", "result": "Sorted by itself: " + str(receipts.auto_sort()),
+                                "at": time.time()}
+        except Exception:  # noqa: BLE001  never stop the panel because of one bad document
+            pass
+
+
 def serve(port: int | None = None, host: str = "0.0.0.0") -> None:
     settings = config.load_settings()
     port = port or int(settings["panel_port"])
@@ -1513,4 +1611,5 @@ def serve(port: int | None = None, host: str = "0.0.0.0") -> None:
         scheme = "https"
         Handler.secure_cookie = True
     print(f"Tax Suite panel on {scheme}://{host}:{port}")
+    threading.Thread(target=sort_loop, daemon=True).start()
     server.serve_forever()

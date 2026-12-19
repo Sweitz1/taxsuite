@@ -19,6 +19,14 @@ RECEIPT_TYPES = {
     "Receipt - Vehicle Mileage": None,
     "Receipt - Medical": "Medical and dental",
     "Receipt - Charity": "Charity (cash)",
+    "Farm - Feed": "Farm expense",
+    "Farm - Seed Fertilizer Chemicals": "Farm expense",
+    "Farm - Fuel": "Farm expense",
+    "Farm - Vet Breeding": "Farm expense",
+    "Farm - Repairs Machinery": "Farm expense",
+    "Truck - Fuel Receipt": "Truck expense",
+    "Truck - Maintenance Repair": "Truck expense",
+    "Truck - Tolls Scales Parking": "Truck expense",
 }
 NOT_RECEIPT = "Not a receipt"
 FORM = "AI suggestion"
@@ -34,24 +42,25 @@ SYSTEM = (
 )
 
 
-def schema() -> dict:
-    return {
-        "type": "object",
-        "properties": {
-            "category": {"type": "string", "enum": [*RECEIPT_TYPES, NOT_RECEIPT]},
-            "total": {"type": "string"},
-        },
-        "required": ["category", "total"],
-    }
+def schema(with_date: bool = False) -> dict:
+    props = {"category": {"type": "string", "enum": [*RECEIPT_TYPES, NOT_RECEIPT]}, "total": {"type": "string"}}
+    if with_date:
+        props["date"] = {"type": "string", "description": "The receipt date as YYYY-MM-DD, or empty"}
+    return {"type": "object", "properties": props, "required": list(props)}
 
 
-def ask(text: str, settings: dict | None = None) -> dict:
+def ask_full(text: str, settings: dict | None = None) -> dict:
+    """Like ask(), and also the receipt date (checked: a real date, not in the future)."""
+    return ask(text, settings, with_date=True)
+
+
+def ask(text: str, settings: dict | None = None, with_date: bool = False) -> dict:
     """One document's text in, {"category", "total"} out, checked against the fixed lists."""
     settings = settings or config.load_settings()
     body = {
         "model": settings["ollama_model"],
         "stream": False,
-        "format": schema(),
+        "format": schema(with_date),
         "options": {"temperature": 0, "num_ctx": 4096},
         "messages": [
             {"role": "system", "content": SYSTEM},
@@ -70,7 +79,16 @@ def ask(text: str, settings: dict | None = None) -> dict:
     amount = extract.parse_amount(str(answer.get("total", "")))
     if amount is None or not 0 < amount < 1_000_000:
         amount = None
-    return {"category": category, "total": f"{amount:,.2f}" if amount is not None else ""}
+    out = {"category": category, "total": f"{amount:,.2f}" if amount is not None else ""}
+    if with_date:
+        out["date"] = ""
+        try:
+            day = datetime.date.fromisoformat(str(answer.get("date", ""))[:10])
+            if datetime.date.today() - datetime.timedelta(days=366 * 4) <= day <= datetime.date.today():
+                out["date"] = day.isoformat()
+        except ValueError:
+            pass
+    return out
 
 
 def suggest(asker=ask) -> dict:

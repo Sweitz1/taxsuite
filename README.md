@@ -40,8 +40,8 @@ Suite** icon opens the panel in its own window, like a normal program (`taxsuite
 | ![Income](docs/screenshots/income.png) | ![IFTA](docs/screenshots/ifta.png) |
 | **Ready to file: preparer packet, official links, due dates** | **Phone: snap a receipt on the home Wi-Fi** |
 | ![Ready to file](docs/screenshots/ready.png) | ![Phone capture](docs/screenshots/phone-capture.png) |
-| **More: every other page, grouped and explained** | |
-| ![More](docs/screenshots/more.png) | |
+| **More: every other page, grouped and explained** | **Receipts: sorted by date and type, with highlights** |
+| ![More](docs/screenshots/more.png) | ![Receipts](docs/screenshots/receipts.png) |
 
 Screenshots are from `taxsuite demo`; every name and amount in them is made up.
 
@@ -104,7 +104,7 @@ It asks for your password (nothing shows while you type) and ends back at the pr
 with no red `E:` lines.
 
 **2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_1.5.0_all.deb` and `taxsuite_1.5.0_all.deb`.
+`taxsuite-stack_1.6.0_all.deb` and `taxsuite_1.6.0_all.deb`.
 
 **3. Go to the Downloads folder.**
 
@@ -116,7 +116,7 @@ cd ~/Downloads
 a few minutes.
 
 ```
-sudo apt install ./taxsuite-stack_1.5.0_all.deb ./taxsuite_1.5.0_all.deb
+sudo apt install ./taxsuite-stack_1.6.0_all.deb ./taxsuite_1.6.0_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -275,6 +275,21 @@ Nothing is used before you approve it.
   how the farm is run).
 - **Keep or shred**: for each tax year, when its papers may usually be shredded. Nothing is
   ever deleted by the suite.
+
+## Receipts sort themselves, and highlights
+
+- **Automatic sorting** (Receipts page, under More): every 15 minutes, new documents in Paperless
+  that have no type are read. Fixed rules find the receipt's **date**, its **total**, and words like
+  *diesel*, *feed*, *pharmacy* or *toll* that point to its **type** (truck fuel, truck repairs,
+  tolls and scales, farm feed, seed, vet, machinery, farm fuel, medical, charity, home office).
+  When the rules are unsure, the local AI picks the type (no tools, fixed answer form). The type,
+  the date and the **tax year** are then set in Paperless, so a December receipt scanned in January
+  still lands in the right year. Every change has an **Undo** button. Totals are never counted
+  until you approve them on Check numbers. Turn it off in Settings.
+- **Highlights**: the date, total and words that were read are highlighted in the receipt's text,
+  so you can check them at a glance. You can also mark any receipt or amount **yellow** (check
+  this), **red** (ask my preparer) or **green** (checked), with a note. Red and yellow highlights
+  show on Home and on the cover of the preparer packet, and in its `documents.csv`.
 
 ## Ready to file, signing and family uploads
 

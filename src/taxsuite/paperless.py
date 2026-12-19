@@ -183,3 +183,38 @@ def document_details(year: int) -> dict[str, dict]:
             "pages": d.get("page_count"), "original_name": d.get("original_file_name", ""),
         }
     return out
+
+
+def tax_year_field_id() -> int | None:
+    return {f["name"]: f["id"] for f in _all("/api/custom_fields/")}.get(vault.TAX_YEAR_FIELD)
+
+
+def get_document(doc_id: int) -> dict:
+    """The parts automatic sorting may change, so they can be put back."""
+    d = _request("GET", f"/api/documents/{int(doc_id)}/?fields=document_type,created,custom_fields") or {}
+    return {"document_type": d.get("document_type"), "created": (d.get("created") or "")[:10] or None,
+            "custom_fields": d.get("custom_fields") or []}
+
+
+def sort_document(doc_id: int, type_name: str, date: str | None, tax_year: int) -> None:
+    """Set the type, the date and the Tax Year field in one change."""
+    types = {d["name"]: d["id"] for d in _all("/api/document_types/")}
+    if type_name not in types:
+        raise PaperlessError(f"Paperless has no document type called {type_name}. Run Paperless setup in Settings.")
+    body: dict = {"document_type": types[type_name]}
+    if date:
+        body["created"] = date
+    field = tax_year_field_id()
+    if field is not None:
+        current = get_document(doc_id)["custom_fields"]
+        others = [{"field": c["field"], "value": c.get("value")} for c in current if c.get("field") != field]
+        body["custom_fields"] = others + [{"field": field, "value": int(tax_year)}]
+    _request("PATCH", f"/api/documents/{int(doc_id)}/", body)
+
+
+def restore_document(doc_id: int, before: dict) -> None:
+    body = {"document_type": before.get("document_type"),
+            "custom_fields": [{"field": c["field"], "value": c.get("value")} for c in before.get("custom_fields", [])]}
+    if before.get("created"):
+        body["created"] = before["created"]
+    _request("PATCH", f"/api/documents/{int(doc_id)}/", body)
