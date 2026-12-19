@@ -202,7 +202,7 @@ class Handler(BaseHTTPRequestHandler):
                    "/paperless-setup": self.act_paperless_setup, "/read-numbers": self.act_read,
                    "/by-hand": self.act_by_hand, "/interview": self.act_interview,
                    "/ai-suggest": self.act_ai_suggest, "/admin": self.act_admin, "/da-install": self.act_da_install, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/perdiem": self.act_perdiem, "/ifta": self.act_ifta, "/trucks": self.act_trucks, "/farm": self.act_farm, "/renewals": self.act_renewals,
-                   "/people": self.act_people, "/https": self.act_https,
+                   "/people": self.act_people, "/pull-model": self.act_pull_model, "/https": self.act_https,
                    "/equipment": self.act_equipment, "/estimated": self.act_estimated, "/capture": self.act_capture, "/ledger": self.act_ledger, "/summary": self.act_summary}
         if path in actions:
             return actions[path](form, sess)
@@ -700,6 +700,24 @@ From <input type="date" name="irp_start" value="{irp_start}"> to <input type="da
                 f"it was last checked on {e['checked']}. Drivers under DOT hours-of-service rules may deduct 80% of it "
                 "if they are self-employed; ask whoever prepares the return.</p>")
 
+    def model_options(self, current: str) -> str:
+        names = dict(hermes.MODELS)
+        if current not in names:
+            names[current] = {"label": current}
+        return "".join(f'<option value="{esc(k)}" {"selected" if k == current else ""}>{esc(v["label"])}</option>'
+                       for k, v in names.items())
+
+    def ai_status_html(self, s: dict) -> str:
+        ai = stack.ollama_status(s)
+        if not ai["running"]:
+            return '<p class="bad">The local AI (Ollama) is not running or not installed.</p>'
+        have = set(ai["models"])
+        rows = "".join(
+            f"<li>{esc(m)}: {'downloaded' if m in have else '<span class=warn>not downloaded</span>'}</li>"
+            for m in dict.fromkeys([s["ollama_model"], s["assistant_model"]]))
+        herm = "Hermes is installed." if hermes.installed() else "Hermes is not installed yet."
+        return f"<ul>{rows}</ul><p>{herm}</p>"
+
     def renewals_page(self, sess):
         rows = ""
         for r in family.renewals():
@@ -923,7 +941,8 @@ passphrase in KeePassXC. Drives found now: {esc(", ".join(backup.usb_drives()) o
 <p><label><input type="checkbox" name="docassemble" {"checked" if s["docassemble"] else ""}> Run Docassemble
 (uses about 2 GB of memory)</label></p>
 <p><label>Time zone<br><input name="timezone" value="{esc(s["timezone"])}"></label></p>
-<p><label>Local AI model<br><input name="ollama_model" value="{esc(s["ollama_model"])}"></label></p>
+<p><label>AI model for sorting receipts<br><input name="ollama_model" value="{esc(s["ollama_model"])}"></label></p>
+<p><label>AI model for the assistant (Hermes)<br><select name="assistant_model">{self.model_options(s["assistant_model"])}</select></label></p>
 <p><label>Backup folder<br><input name="backup_dir" value="{esc(s["backup_dir"])}" style="width:100%"></label></p>
 <p><button>Save</button> <span class="mute">Docassemble and time zone changes apply the next time you press
 Start everything.</span></p></form></div>
@@ -940,9 +959,11 @@ and so on) and the Tax Year field. Safe to run again.</p>
 <div class="card"><h2>Docassemble interview</h2><p>The checklist questions are also available as a
 Docassemble interview. {"Docassemble is on." if s["docassemble"] else "Turn Docassemble on above and press Start everything first."}</p>
 {self.button(sess, "/da-install", "Put the interview into Docassemble") if s["docassemble"] else ""}{self.job_note("da")}</div>
-<div class="card"><h2>Hermes</h2><p>{"Hermes is installed." if hermes.installed() else "Hermes is not installed."}
-To set it up or point it at the local AI, run <code>taxsuite hermes-setup</code> in the Terminal. It gets no
-terminal, web or file tools, so it cannot run commands, go online or read your documents.</p></div>
+<div class="card"><h2>AI assistant (Hermes Desktop)</h2>{self.ai_status_html(s)}
+<p>To install everything in one step, run <code>taxsuite assistant-setup</code> in the Terminal, then open
+<b>Tax Suite Assistant</b> from the Desktop. The assistant gets no terminal, web or file tools, so it cannot run
+commands, go online or read your documents.</p>
+<p>{self.button(sess, "/pull-model", "Download the chosen models now", plain=True)}</p>{self.job_note("pull")}</div>
 <div class="card"><h2>Pi</h2><p>{self.button(sess, "/admin", "Restart the local AI", {"do": "restart-ollama"}, plain=True)}
 {self.button(sess, "/admin", "Restart Docker", {"do": "restart-docker"}, plain=True)}</p>
 <form method="post" action="/admin?year={self.year()}">{self.csrf(sess)}<p><label><input type="checkbox" name="sure"
@@ -1150,6 +1171,18 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
                 msg = "Unknown action."
         self.redirect(f"/farm?year={year}", msg)
 
+    def act_pull_model(self, form, sess):
+        s = config.load_settings()
+
+        def pull():
+            done = []
+            for m in dict.fromkeys([s["ollama_model"], s["assistant_model"]]):
+                stack.pull_model(m, s)
+                done.append(m)
+            return "Downloaded " + ", ".join(done) + "."
+        run_job("pull", pull)
+        self.redirect(f"/settings?year={self.year()}", "Downloading. This can take a while; reload to check.")
+
     def act_people(self, form, sess):
         names = family.set_people(form.get("people", ""))
         self.redirect(f"/settings?year={self.year()}", "Saved: " + (", ".join(names) or "no names") +
@@ -1235,6 +1268,10 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
         model = form.get("ollama_model", "").strip()
         if re.fullmatch(r"[A-Za-z0-9._:/-]{1,80}", model):
             s["ollama_model"] = model
+        if form.get("assistant_model") in hermes.MODELS:
+            s["assistant_model"] = form["assistant_model"]
+            if hermes.installed():
+                hermes.write_config(s)  # keeps Hermes Desktop on the chosen model
         dest = form.get("backup_dir", "").strip()
         if dest.startswith(("/", "~")):
             s["backup_dir"] = dest

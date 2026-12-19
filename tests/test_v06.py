@@ -43,7 +43,8 @@ class V06Tests(unittest.TestCase):
     def test_hermes_config_is_safe(self):
         data = yaml.safe_load(hermes.config_text(config.DEFAULTS))
         self.assertEqual(data["model"]["base_url"], "http://127.0.0.1:11434/v1")
-        self.assertEqual(data["model"]["default"], "llama3.2:1b")
+        self.assertEqual(data["model"]["default"], "lfm3:1.7b")
+        self.assertTrue(data["display"]["show_reasoning"])
         self.assertGreaterEqual(data["model"]["ollama_num_ctx"], 65536)
         for unsafe in ("terminal", "web", "file", "browser", "code_execution"):
             self.assertNotIn(unsafe, data["platform_toolsets"]["cli"])

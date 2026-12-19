@@ -120,6 +120,78 @@ def cmd_logins(args) -> int:
     return 0
 
 
+def install_ollama(ask: bool = True) -> bool:
+    if shutil.which("ollama"):
+        return True
+    cache = Path.home() / ".cache" / "taxsuite"
+    cache.mkdir(parents=True, exist_ok=True)
+    script = cache / "ollama-install.sh"
+    say("Downloading Ollama's official install script to a file first.")
+    urllib.request.urlretrieve("https://ollama.com/install.sh", script)
+    say(f"Saved {script} ({script.stat().st_size} bytes). You can read it with:  less {script}")
+    if ask and not yes("Run it now? It installs Ollama as a system service and asks for your password."):
+        return False
+    return subprocess.run(["sh", str(script)]).returncode == 0
+
+
+def cmd_assistant_setup(args) -> int:
+    """Everything for the AI assistant in one go: Ollama, models, Hermes, its settings and an icon."""
+    settings = config.load_settings()
+    fast, thinker = settings["ollama_model"], settings["assistant_model"]
+    sizes = {m: hermes.MODELS.get(m, {}).get("size_gb", 2) for m in (fast, thinker)}
+    free = stack.disk_free_gb(str(Path.home()))
+    say("This sets up the AI assistant on this computer. It downloads:")
+    if not shutil.which("ollama"):
+        say("  - Ollama, the program that runs the AI (from ollama.com)")
+    say(f"  - {fast} for sorting receipts (about {sizes[fast]} GB)")
+    if thinker != fast:
+        say(f"  - {thinker}, a model that thinks before answering, for the assistant (about {sizes[thinker]} GB)")
+    if not hermes.installed():
+        say("  - Hermes Agent and Hermes Desktop (from hermes-agent.nousresearch.com)")
+    say("Everything runs on this computer. The assistant gets no terminal, web or file tools.")
+    if free < sum(sizes.values()) + 4:
+        say(f"Only {free} GB of disk is free. Free up some space first.")
+        return 1
+    if not args.yes and not yes("Go ahead?"):
+        return 0
+    total = 5
+
+    step(1, total, "Ollama")
+    if not install_ollama(ask=False):
+        say("Ollama did not install. Copy the last lines above and ask for help.")
+        return 1
+    subprocess.run(["sudo", "/usr/lib/taxsuite/taxsuite-helper", "ollama-tuning"])
+
+    step(2, total, "Downloading the AI models (this is the slow part)")
+    for model in dict.fromkeys([fast, thinker]):
+        if subprocess.run(["ollama", "pull", model]).returncode != 0:
+            say(f"Could not download {model}.")
+            return 1
+
+    step(3, total, "Hermes Agent")
+    if not hermes.installed():
+        script = hermes.download_installer()
+        say(f"Saved the Hermes install script as {script}. Running it now.")
+        if hermes.run_installer(script) != 0:
+            say("Hermes did not install. Copy the last lines above and ask for help.")
+            return 1
+
+    step(4, total, "Hermes settings")
+    backup_file = hermes.write_config(settings)
+    if backup_file:
+        say(f"Saved your old Hermes settings as {backup_file}")
+    say(f"Hermes uses {thinker} on this computer and shows its thinking.")
+
+    step(5, total, "Desktop icon")
+    for path in hermes.add_desktop_icons():
+        say(f"Made {path}")
+
+    say("\nAll done. Open 'Tax Suite Assistant' from the Desktop or the menu.")
+    say("The first time, Hermes builds its desktop app, which can take 10 to 30 minutes on a Pi.")
+    say("You can also chat in the Terminal with:  hermes")
+    return 0
+
+
 def cmd_ai_setup(args) -> int:
     settings = config.load_settings()
     if not shutil.which("ollama"):
@@ -196,6 +268,9 @@ def main(argv=None) -> int:
     sub.add_parser("ai-setup", help="install Ollama and the AI model").set_defaults(func=cmd_ai_setup)
     sub.add_parser("hermes-setup", help="install Hermes and point it at the local AI").set_defaults(
         func=cmd_hermes_setup)
+    p = sub.add_parser("assistant-setup", help="one step: Ollama, AI models, Hermes and Hermes Desktop")
+    p.add_argument("--yes", action="store_true", help="do not ask before starting")
+    p.set_defaults(func=cmd_assistant_setup)
     sub.add_parser("docassemble-install", help="put the checklist interview into Docassemble").set_defaults(
         func=cmd_docassemble_install)
     sub.add_parser("firewall", help="allow the panel on the home network").set_defaults(func=cmd_firewall)

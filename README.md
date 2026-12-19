@@ -46,7 +46,7 @@ It asks for your password (nothing shows while you type) and ends back at the pr
 with no red `E:` lines.
 
 **2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_1.0.0_all.deb` and `taxsuite_1.0.0_all.deb`.
+`taxsuite-stack_1.1.0_all.deb` and `taxsuite_1.1.0_all.deb`.
 
 **3. Go to the Downloads folder.**
 
@@ -58,7 +58,7 @@ cd ~/Downloads
 a few minutes.
 
 ```
-sudo apt install ./taxsuite-stack_1.0.0_all.deb ./taxsuite_1.0.0_all.deb
+sudo apt install ./taxsuite-stack_1.1.0_all.deb ./taxsuite_1.1.0_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -216,6 +216,32 @@ Nothing is used before you approve it.
 - **Keep or shred**: for each tax year, when its papers may usually be shredded. Nothing is
   ever deleted by the suite.
 
+## AI assistant (Hermes Desktop), one step
+
+One command sets up the whole assistant. It explains what it will download, checks the free
+space, and asks you once:
+
+```
+taxsuite assistant-setup
+```
+
+It then does all of this by itself:
+
+- installs Ollama (the local AI), if it is missing, and tunes it for the Pi
+- downloads two models: **llama3.2:1b** (fast, sorts receipts) and **lfm3:1.7b**, which
+  thinks before it answers and shows its thinking (about 1.7 GB together)
+- installs Hermes Agent and writes its settings: local AI only, 64K context, reasoning
+  shown, and no terminal, web, browser or file tools
+- puts a **Tax Suite Assistant** icon on the Desktop and in the menu
+
+The first time you open Tax Suite Assistant, Hermes builds its Desktop app. This takes about
+10 to 30 minutes on a Pi 5. A black window shows the progress: leave it open while you use
+the assistant. Later starts are quick.
+
+You can pick another assistant model in Settings, under AI model for the assistant, and press
+**Download the chosen models now**. The assistant only talks with you; it never changes your
+numbers. Bigger models answer better but are slower and need more memory.
+
 ## Optional extras
 
 - **1099-B**: brokerage totals (proceeds, cost basis, wash sales) are read like the other forms.
@@ -223,9 +249,8 @@ Nothing is used before you approve it.
 - **Docassemble**: off by default to save about 2 GB of memory. Turn it on in Settings, press
   Start everything, then run `taxsuite docassemble-install` to add the same checklist questions
   as a Docassemble interview.
-- **Hermes**: `taxsuite hermes-setup` installs Hermes Agent (after you read its install script)
-  and points it at the local AI with a 64K context. It gets no terminal, web, browser or file
-  tools. An existing Hermes config is backed up first.
+- **Hermes by hand**: `taxsuite hermes-setup` installs only Hermes Agent and its settings.
+  An existing Hermes config is backed up first.
 - **Pi buttons**: Settings has Restart the local AI, Restart Docker, Restart the Pi and Shut down.
   They use a small helper that can do only those things.
 
@@ -244,7 +269,8 @@ Nothing is used before you approve it.
 | `taxsuite ifta-report 2025` | Saves the IFTA quarters and IRP miles as CSV files |
 | `taxsuite backup [folder]` | Makes one backup file and checks it |
 | `taxsuite backup-usb [drive]` | Makes a backup and an encrypted copy on a USB drive |
-| `taxsuite hermes-setup` | Installs Hermes and points it at the local AI |
+| `taxsuite assistant-setup` | Installs Ollama, both models, Hermes and the Desktop icon |
+| `taxsuite hermes-setup` | Installs only Hermes and points it at the local AI |
 | `taxsuite docassemble-install` | Puts the checklist interview into Docassemble |
 | `taxsuite https-setup [--off]` | Turns HTTPS for the panel on or off |
 | `taxsuite reset-panel-password` | Makes a new Control Panel password |

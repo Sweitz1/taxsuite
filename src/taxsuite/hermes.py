@@ -6,6 +6,7 @@ You can change that later with `hermes tools`, knowing what it allows.
 """
 
 import datetime
+import json
 import shutil
 import subprocess
 import urllib.request
@@ -19,16 +20,36 @@ SAFE_TOOLSETS = ["todo", "memory", "skills"]
 CONTEXT = 65536  # Hermes needs at least 64K tokens of context
 
 
+# Models that fit an 8 GB Pi, checked on the Ollama library in December 2026.
+# Hermes needs a model with tool support and at least 64K context.
+MODELS = {
+    "lfm3:1.7b": {"label": "LFM3 1.7B: thinks before answering, uses tools (recommended)", "size_gb": 1.7,
+                  "thinking": True, "context": 262144},
+    "llama3.2:1b": {"label": "Llama 3.2 1B: fastest, no thinking step", "size_gb": 1.3,
+                    "thinking": False, "context": 131072},
+    "llama3.2:3b": {"label": "Llama 3.2 3B: better answers, slower, no thinking step", "size_gb": 2.0,
+                    "thinking": False, "context": 131072},
+}
+
+
 def config_text(settings: dict) -> str:
     base = settings["ollama_url"].rstrip("/") + "/v1"
     tools = ", ".join(SAFE_TOOLSETS)
-    return f"""# Written by "taxsuite hermes-setup" on {datetime.date.today()}.
+    model = settings.get("assistant_model") or settings["ollama_model"]
+    return f"""# Written by "taxsuite assistant-setup" on {datetime.date.today()}.
+# Hermes Desktop and the hermes command both read this file.
 # Your previous file, if there was one, is saved next to this one.
 model:
   provider: "custom"
   base_url: "{base}"
-  default: "{settings['ollama_model']}"
+  default: {json.dumps(model)}
   ollama_num_ctx: {CONTEXT}
+
+agent:
+  reasoning_effort: "medium"
+
+display:
+  show_reasoning: true
 
 # No terminal, web, browser or file tools: Hermes cannot run commands, go online
 # or read your documents. Change with `hermes tools` only if you understand the risk.
@@ -57,8 +78,44 @@ def download_installer() -> Path:
     return script
 
 
+def binary() -> str | None:
+    found = shutil.which("hermes")
+    if found:
+        return found
+    local = Path.home() / ".local" / "bin" / "hermes"
+    return str(local) if local.exists() else None
+
+
 def installed() -> bool:
-    return shutil.which("hermes") is not None or (Path.home() / ".local" / "bin" / "hermes").exists()
+    return binary() is not None
+
+
+DESKTOP_ENTRY = """[Desktop Entry]
+Type=Application
+Name=Tax Suite Assistant
+Comment=Hermes Desktop on this computer's own AI
+Exec={exe} desktop
+Icon=taxsuite
+Terminal=true
+Categories=Office;Utility;
+"""
+
+
+def add_desktop_icons() -> list[str]:
+    """Menu entry and Desktop icon that open Hermes Desktop."""
+    exe = binary()
+    if not exe:
+        return []
+    made = []
+    text = DESKTOP_ENTRY.format(exe=exe)
+    for folder in (Path.home() / ".local" / "share" / "applications", Path.home() / "Desktop"):
+        if folder.parent.exists():
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / "taxsuite-assistant.desktop"
+            path.write_text(text)
+            path.chmod(0o755)
+            made.append(str(path))
+    return made
 
 
 def run_installer(script: Path) -> int:

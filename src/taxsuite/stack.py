@@ -82,3 +82,14 @@ def ollama_status(settings: dict | None = None) -> dict:
 
 def disk_free_gb(path: str) -> float:
     return round(shutil.disk_usage(path).free / 1e9, 1)
+
+
+def pull_model(name: str, settings: dict | None = None) -> str:
+    """Download a model through Ollama's own API (no password needed). Can take many minutes."""
+    settings = settings or config.load_settings()
+    req = urllib.request.Request(settings["ollama_url"] + "/api/pull",
+                                 data=json.dumps({"model": name, "stream": False}).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=3600) as resp:
+        answer = json.load(resp)
+    return answer.get("status", "done")
