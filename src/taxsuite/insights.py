@@ -19,7 +19,7 @@ def _base_name(title: str) -> str:
 def _forms_by_document(year: int) -> dict[tuple, str]:
     found = {}
     for it in extract.load_queue(year):
-        if it.get("source") == "you" or it.get("status") == "removed" or not it.get("form"):
+        if it.get("source") != "rules" or it.get("status") == "removed" or not it.get("form"):
             continue
         found[(it["form"], _base_name(it.get("document", "")))] = it.get("document", "")
     return found

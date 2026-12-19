@@ -17,7 +17,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, backup, config, extract, insights, ledger, paperless, stack, summary, vault
+from . import __version__, ai, backup, config, extract, insights, interview, ledger, paperless, stack, summary, vault
 
 SESSION_HOURS = 12
 MAX_UPLOAD = 60 * 1024 * 1024
@@ -167,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
         sess = self.session()
         if sess is None:
             return self.redirect("/login")
-        routes = {"/": self.home, "/documents": self.documents, "/checklist": self.checklist,
+        routes = {"/": self.home, "/documents": self.documents, "/checklist": self.checklist, "/interview": self.interview,
                   "/review": self.review, "/income": self.income, "/deductions": self.deductions,
                   "/ledger": self.ledger, "/mileage": self.mileage, "/summary": self.summary, "/summary.pdf": self.summary_pdf, "/backups": self.backups, "/settings": self.settings}
         if path in routes:
@@ -191,7 +191,8 @@ class Handler(BaseHTTPRequestHandler):
                    "/sync": self.act_sync, "/checklist": self.act_checklist, "/review": self.act_review,
                    "/backup": self.act_backup, "/settings": self.act_settings,
                    "/paperless-setup": self.act_paperless_setup, "/read-numbers": self.act_read,
-                   "/by-hand": self.act_by_hand, "/mileage": self.act_mileage, "/ledger": self.act_ledger, "/summary": self.act_summary}
+                   "/by-hand": self.act_by_hand, "/interview": self.act_interview,
+                   "/ai-suggest": self.act_ai_suggest, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/ledger": self.act_ledger, "/summary": self.act_summary}
         if path in actions:
             return actions[path](form, sess)
         self.send("<h1>Not found</h1>", 404)
@@ -351,8 +352,25 @@ document under that year and category.</p></div>
         body = f"""<div class="card"><form method="post" action="/checklist?year={year}">{self.csrf(sess)}
 <table><tr><th>Got it</th><th>Document</th><th>Note</th></tr>{rows}
 <tr><td></td><td colspan=2><input name="new_item" placeholder="Add another item" style="width:100%"></td></tr>
-</table><p><button>Save</button></p></form></div>"""
+</table><p><button>Save</button></p></form></div>
+<div class="card"><p>Not sure what you need? <a href="/interview?year={year}">Answer a few questions</a> and the
+documents that apply to you are added here.</p></div>"""
         self.page("Checklist", body, sess)
+
+    def interview(self, sess):
+        year = self.year()
+        saved = interview.load_answers(year)
+        rows = ""
+        for key, question, _ in interview.QUESTIONS:
+            def radio(v, label):
+                checked = "checked" if saved.get(key) == v else ""
+                return f'<label><input type="radio" name="{key}" value="{v}" {checked}> {label}</label>'
+            rows += f"<tr><td>{esc(question)}</td><td style='white-space:nowrap'>{radio('yes', 'Yes')} {radio('no', 'No')}</td></tr>"
+        body = f"""<div class="card"><p>Questions about {year}. Each yes adds the documents you will need to your
+checklist. Nothing is removed from the checklist if you change an answer later.</p>
+<form method="post" action="/interview?year={year}">{self.csrf(sess)}<table>{rows}</table>
+<p><button>Save and update the checklist</button></p></form></div>"""
+        self.page("Checklist questions", body, sess)
 
     def queue(self, year: int) -> list[dict]:
         return extract.load_queue(year)
@@ -360,7 +378,8 @@ document under that year and category.</p></div>
     def review(self, sess):
         year = self.year()
         items = self.queue(year)
-        pending = [i for i in items if i.get("status") == "pending"]
+        pending = [i for i in items if i.get("status") == "pending" and i.get("form") != ai.FORM]
+        suggestions = [i for i in items if i.get("status") == "pending" and i.get("form") == ai.FORM]
         host = (self.headers.get("Host") or "localhost").split(":")[0]
         rows = ""
         for i in pending:
@@ -384,8 +403,28 @@ Income page.</p>
 <table><tr><th>Document</th><th>Box</th><th>Amount</th></tr>
 {rows or "<tr><td colspan=3 class='mute'>Nothing waiting.</td></tr>"}
 </table><p class="mute">{done} already reviewed. Reading uses fixed rules, not AI, and can miss boxes or misread
-blurry scans. Check every amount.</p></div>"""
+blurry scans. Check every amount.</p></div>{self.ai_section(sess, year, suggestions, host)}"""
         self.page("Review queue", body, sess)
+
+    def ai_section(self, sess, year: int, suggestions: list[dict], host: str) -> str:
+        rows = ""
+        for i in suggestions:
+            options = "".join(f'<option {"selected" if t == i.get("box") else ""}>{esc(t)}</option>'
+                              for t in ai.RECEIPT_TYPES)
+            doc = (f'<a href="http://{esc(host)}:8000/documents/{int(i["doc_id"])}/details" target="_blank" '
+                   f'rel="noopener">{esc(i.get("document", ""))}</a>')
+            rows += (f'<tr><td>{doc}</td><td><form method="post" action="/ai-review?year={year}" class="inline">'
+                     f'{self.csrf(sess)}<input type="hidden" name="id" value="{esc(i["id"])}">'
+                     f'<select name="category">{options}</select> <input name="value" value="{esc(i.get("value", ""))}" '
+                     f'size="10" placeholder="total" inputmode="decimal"> <button name="do" value="approve">Approve</button> '
+                     f'<button name="do" value="reject" class="plain">Reject</button></form></td></tr>')
+        return f"""<div class="card"><h2>Receipt suggestions from the local AI</h2>
+<p>The local AI looks at documents that have no type yet and suggests a receipt type and total. Approving sets
+the type in Paperless and adds the total to Deductions. The AI runs only on this Pi and cannot change anything
+by itself.</p><p>{self.button(sess, "/ai-suggest", "Ask the local AI about new documents")}</p>{self.job_note("ai")}
+<table><tr><th>Document</th><th>Suggestion</th></tr>
+{rows or "<tr><td colspan=2 class='mute'>No suggestions waiting.</td></tr>"}</table>
+<p class="mute">It looks at up to {ai.MAX_PER_RUN} documents each time. On the Pi each one takes about 10 to 60 seconds.</p></div>"""
 
     def totals_table(self, sess, groups: list[dict]) -> str:
         rows = ""
@@ -640,6 +679,33 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
                 msg = insights.add_trip(year, form.get("date", ""), form.get("purpose", ""),
                                         form.get("trip", ""), form.get("miles", ""))
         self.redirect(f"/mileage?year={year}", msg)
+
+    def act_interview(self, form, sess):
+        year = self.year()
+        added = interview.apply(year, form)
+        self.redirect(f"/checklist?year={year}", f"Saved. {added} documents added to the checklist.")
+
+    def act_ai_suggest(self, form, sess):
+        def run():
+            if not stack.ollama_status()["has_model"]:
+                return "The local AI is not ready. Run  taxsuite ai-setup  on the Pi first."
+            r = ai.suggest()
+            return (f"Looked at {r['looked_at']} documents: {r['suggested']} suggestions, "
+                    f"{r['not_receipts']} were not receipts.")
+        run_job("ai", run)
+        self.redirect(f"/review?year={self.year()}", "The local AI is reading. Reload in a minute.")
+
+    def act_ai_review(self, form, sess):
+        year = self.year()
+        with LOCK:
+            if form.get("do") == "approve":
+                try:
+                    msg = ai.approve(year, form.get("id", ""), form.get("category", ""), form.get("value", ""))
+                except paperless.PaperlessError as exc:
+                    msg = str(exc)
+            else:
+                msg = extract.review(year, form.get("id", ""), False)
+        self.redirect(f"/review?year={year}", msg)
 
     def act_ledger(self, form, sess):
         year = self.year()

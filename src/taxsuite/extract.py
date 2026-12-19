@@ -72,6 +72,8 @@ HAND_CATEGORIES = ["Property tax", "Charity (cash)", "Charity (goods)", "Medical
 
 def kind_of(item: dict) -> str:
     form = item.get("form", "")
+    if form == "AI suggestion":
+        return "suggestion"  # counted only through the deduction it creates when approved
     return "deduction" if form in DEDUCTION_FORMS or form == BY_HAND else "income"
 
 # Amounts must have cents, so box numbers, years and ID numbers are not mistaken for money.
@@ -176,6 +178,8 @@ def review(year: int, item_id: str, approve: bool, value: str | None = None) -> 
     for it in items:
         if it.get("id") != item_id or it.get("status") != "pending":
             continue
+        if approve and it.get("form") == "AI suggestion":
+            return "Approve suggestions with their own Approve button."
         if approve:
             if value is not None and value.strip() != it["value"]:
                 amount = parse_amount(value)

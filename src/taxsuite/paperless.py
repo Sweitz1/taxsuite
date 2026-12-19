@@ -116,3 +116,19 @@ def documents_with_text(type_names: list[str]) -> list[dict]:
                     "has_tax_year": year_field is not None and any(
                         cf.get("field") == year_field and cf.get("value") for cf in d.get("custom_fields") or [])})
     return out
+
+
+def untyped_documents(limit: int = 45) -> list[dict]:
+    """Newest documents that have no document type yet, with their text."""
+    page = _request("GET", f"/api/documents/?document_type__isnull=1&ordering=-added&page_size={limit}"
+                    "&fields=id,title,content,created")
+    return [{"id": d["id"], "title": d.get("title", ""), "content": d.get("content") or "",
+             "year": int(d["created"][:4]) if (d.get("created") or "")[:4].isdigit() else None}
+            for d in page.get("results", [])]
+
+
+def set_document_type(doc_id: int, type_name: str) -> None:
+    types = {d["name"]: d["id"] for d in _all("/api/document_types/")}
+    if type_name not in types:
+        raise PaperlessError(f"Paperless has no document type called {type_name}. Run Paperless setup in Settings.")
+    _request("PATCH", f"/api/documents/{int(doc_id)}/", {"document_type": types[type_name]})

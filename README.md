@@ -46,7 +46,7 @@ It asks for your password (nothing shows while you type) and ends back at the pr
 with no red `E:` lines.
 
 **2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_0.4.0_all.deb` and `taxsuite_0.4.0_all.deb`.
+`taxsuite-stack_0.5.0_all.deb` and `taxsuite_0.5.0_all.deb`.
 
 **3. Go to the Downloads folder.**
 
@@ -58,7 +58,7 @@ cd ~/Downloads
 a few minutes.
 
 ```
-sudo apt install ./taxsuite-stack_0.4.0_all.deb ./taxsuite_0.4.0_all.deb
+sudo apt install ./taxsuite-stack_0.5.0_all.deb ./taxsuite_0.5.0_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -156,6 +156,16 @@ Nothing is used before you approve it.
   writes an encrypted copy (AES-256, with a passphrase you choose) to the drive. Save the
   passphrase in KeePassXC; without it the copy cannot be opened.
 
+## Checklist questions and AI receipt sorting
+
+- **Checklist > Answer a few questions**: yes/no questions about your year (new job, side
+  income, mortgage, Marketplace insurance, tuition and so on). Each yes adds the documents
+  you need to that year's checklist. It is built into the panel, so it works without Docassemble.
+- **Review queue > Ask the local AI about new documents**: for documents that have no type
+  yet, the local AI (Ollama, on the Pi only) suggests a receipt type and total. It has no tools
+  and its answer must be one of the fixed types. Approving a suggestion sets the type in
+  Paperless and adds the total to Deductions. Needs `taxsuite ai-setup` first.
+
 ## Commands
 
 | Command | What it does |
@@ -181,5 +191,5 @@ python3 -m unittest discover -s tests       # runs the tests
 
 ## Not done yet
 
-1099-B reading, AI receipt categories, the Docassemble checklist interview, Hermes, and the panel's admin
+1099-B reading, Hermes, and the panel's admin
 helper for power and service actions.
