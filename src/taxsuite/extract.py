@@ -1,0 +1,209 @@
+"""Read box amounts from W-2, 1099 and SSA-1099 text, using rules only (no AI).
+
+Paperless has already turned each scan into text. This finds each box's label
+and the amount that belongs to it, and puts the result in the year's review
+queue. Nothing read here is used until the owner approves it.
+"""
+
+import collections
+import datetime
+import json
+import re
+from pathlib import Path
+
+from . import config
+
+WITHHELD = r"federal\s*income\s*tax\s*withheld"
+
+# form -> list of (box, label shown to the owner, regex for the printed label)
+FORMS = {
+    "W-2": [
+        ("1", "Wages, tips, other compensation", r"wages,?\s*tips,?\s*(and\s*)?other\s*comp"),
+        ("2", "Federal income tax withheld", WITHHELD),
+        ("3", "Social security wages", r"social\s*security\s*wages"),
+        ("4", "Social security tax withheld", r"social\s*security\s*tax\s*withheld"),
+        ("5", "Medicare wages and tips", r"medicare\s*wages\s*and\s*tips"),
+        ("6", "Medicare tax withheld", r"medicare\s*tax\s*withheld"),
+        ("16", "State wages, tips, etc.", r"state\s*wages,?\s*tips"),
+        ("17", "State income tax", r"state\s*income\s*tax"),
+    ],
+    "1099-INT": [
+        ("1", "Interest income", r"(?<!tax-exempt\s)interest\s*income"),
+        ("3", "Interest on U.S. Savings Bonds and Treasury obligations", r"interest\s*on\s*u\.?\s*s\.?\s*savings\s*bonds"),
+        ("4", "Federal income tax withheld", WITHHELD),
+    ],
+    "1099-DIV": [
+        ("1a", "Total ordinary dividends", r"total\s*ordinary\s*dividends"),
+        ("1b", "Qualified dividends", r"qualified\s*dividends"),
+        ("2a", "Total capital gain distributions", r"total\s*capital\s*gain\s*distr"),
+        ("4", "Federal income tax withheld", WITHHELD),
+    ],
+    "1099-NEC": [
+        ("1", "Nonemployee compensation", r"nonemployee\s*compensation"),
+        ("4", "Federal income tax withheld", WITHHELD),
+    ],
+    "1099-R": [
+        ("1", "Gross distribution", r"gross\s*distribution"),
+        ("2a", "Taxable amount", r"taxable\s*amount(?!\s*not)"),
+        ("4", "Federal income tax withheld", WITHHELD),
+    ],
+    "SSA-1099": [
+        ("5", "Net benefits", r"net\s*benefits"),
+        ("6", "Voluntary federal income tax withheld", r"voluntary\s*federal\s*income\s*tax\s*withheld"),
+    ],
+}
+
+# Amounts must have cents, so box numbers, years and ID numbers are not mistaken for money.
+AMOUNT = re.compile(r"(?<![\d.,])\$?\s?(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})(?![\d])")
+MAX_GAP = 250  # characters between a label and its amount
+
+
+def parse_amount(text: str) -> float | None:
+    clean = text.replace("$", "").replace(",", "").strip()
+    if not re.fullmatch(r"-?\d+(\.\d{1,2})?", clean):
+        return None
+    return round(float(clean), 2)
+
+
+def read_form(form: str, text: str) -> list[dict]:
+    """Return [{box, label, value, amount, note}] for the boxes found in one document."""
+    if form not in FORMS:
+        return []
+    low = text.lower()
+    events = []
+    for box, label, pattern in FORMS[form]:
+        for m in re.finditer(pattern, low):
+            events.append((m.end(), "label", box))
+    for m in AMOUNT.finditer(text):
+        events.append((m.start(), "amount", f"{m.group(1)}.{m.group(2)}"))
+    events.sort(key=lambda e: (e[0], e[1] != "label"))
+
+    # Labels wait in line; each amount goes to the oldest waiting label nearby.
+    # That handles both "label amount label amount" and "label label / amount amount" layouts.
+    found = collections.defaultdict(list)
+    waiting: list[tuple[int, str]] = []
+    for pos, kind, value in events:
+        waiting = [(p, b) for p, b in waiting if pos - p <= MAX_GAP]
+        if kind == "label":
+            if all(b != value for _, b in waiting):
+                waiting.append((pos, value))
+        elif waiting:
+            _, box = waiting.pop(0)
+            found[box].append(value)
+
+    labels = {box: label for box, label, _ in FORMS[form]}
+    out = []
+    for box, label, _ in FORMS[form]:
+        values = found.get(box)
+        if not values:
+            continue
+        counts = collections.Counter(values)
+        value, _ = counts.most_common(1)[0]
+        note = ""
+        if len(counts) > 1:
+            others = ", ".join(v for v in counts if v != value)
+            note = f"Also saw {others}. Check against the paper form."
+        out.append({"box": box, "label": labels[box], "value": value,
+                    "amount": parse_amount(value), "note": note})
+    return out
+
+
+# ---------- review queue ----------
+
+def queue_path(year: int) -> Path:
+    return config.vault_path() / str(year) / "08-Workpapers" / "review-queue.json"
+
+
+def load_queue(year: int) -> list[dict]:
+    path = queue_path(year)
+    return json.loads(path.read_text()) if path.exists() else []
+
+
+def save_queue(year: int, items: list[dict]) -> None:
+    path = queue_path(year)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(items, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def add_to_queue(year: int, doc_id: int, title: str, form: str, results: list[dict]) -> int:
+    """Add new readings. A box already in the queue (in any state) is left alone."""
+    items = load_queue(year)
+    known = {i.get("id") for i in items}
+    added = 0
+    for r in results:
+        item_id = f"p{doc_id}-{form}-{r['box']}"
+        if item_id in known:
+            continue
+        items.append({
+            "id": item_id, "doc_id": doc_id, "document": title, "form": form,
+            "box": r["box"], "field": f"Box {r['box']}: {r['label']}",
+            "value": r["value"], "amount": r["amount"], "note": r["note"],
+            "source": "rules", "status": "pending",
+            "added": datetime.datetime.now().isoformat(timespec="seconds"),
+        })
+        added += 1
+    if added:
+        save_queue(year, items)
+    return added
+
+
+def review(year: int, item_id: str, approve: bool, value: str | None = None) -> str:
+    """Approve (optionally with a corrected value) or reject one item. Returns a message."""
+    items = load_queue(year)
+    for it in items:
+        if it.get("id") != item_id or it.get("status") != "pending":
+            continue
+        if approve:
+            if value is not None and value.strip() != it["value"]:
+                amount = parse_amount(value)
+                if amount is None:
+                    return "That value is not an amount like 1234.56. Nothing was saved."
+                it["corrected_from"] = it["value"]
+                it["value"], it["amount"] = f"{amount:,.2f}", amount
+            it["status"] = "approved"
+        else:
+            it["status"] = "rejected"
+        it["reviewed"] = datetime.datetime.now().isoformat(timespec="seconds")
+        save_queue(year, items)
+        return "Approved." if approve else "Rejected."
+    return "That item was already reviewed."
+
+
+def income_summary(year: int) -> list[dict]:
+    """Approved amounts added up per form and box, with the documents behind each."""
+    groups: dict[tuple, dict] = {}
+    for it in load_queue(year):
+        if it.get("status") != "approved" or not isinstance(it.get("amount"), (int, float)):
+            continue
+        key = (it.get("form", ""), it.get("box", ""))
+        g = groups.setdefault(key, {"form": key[0], "box": key[1],
+                                    "field": it.get("field", ""), "total": 0.0, "documents": []})
+        g["total"] = round(g["total"] + it["amount"], 2)
+        g["documents"].append({"document": it.get("document", ""), "value": it.get("value", "")})
+    order = {form: i for i, form in enumerate(FORMS)}
+    boxes = {form: [b for b, _, _ in rows] for form, rows in FORMS.items()}
+    return sorted(groups.values(), key=lambda g: (
+        order.get(g["form"], 99),
+        boxes.get(g["form"], []).index(g["box"]) if g["box"] in boxes.get(g["form"], []) else 99))
+
+
+def read_from_paperless() -> dict:
+    """Read every W-2, 1099 and SSA-1099 in Paperless into the review queues."""
+    from . import paperless, vault  # here, so this module can be tested without them
+
+    result = {"documents": 0, "added": 0, "no_numbers": [], "no_tax_year": 0}
+    for doc in paperless.documents_with_text(list(FORMS)):
+        if doc["year"] is None:
+            continue
+        result["documents"] += 1
+        if not doc["has_tax_year"]:
+            result["no_tax_year"] += 1
+        found = read_form(doc["type"], doc["content"])
+        if not found:
+            result["no_numbers"].append(doc["title"])
+            continue
+        vault.init_year(doc["year"])
+        result["added"] += add_to_queue(doc["year"], doc["id"], doc["title"], doc["type"], found)
+    return result

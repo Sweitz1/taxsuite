@@ -46,7 +46,7 @@ It asks for your password (nothing shows while you type) and ends back at the pr
 with no red `E:` lines.
 
 **2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_0.1.0_all.deb` and `taxsuite_0.1.0_all.deb`.
+`taxsuite-stack_0.2.0_all.deb` and `taxsuite_0.2.0_all.deb`.
 
 **3. Go to the Downloads folder.**
 
@@ -58,7 +58,7 @@ cd ~/Downloads
 a few minutes.
 
 ```
-sudo apt install ./taxsuite-stack_0.1.0_all.deb ./taxsuite_0.1.0_all.deb
+sudo apt install ./taxsuite-stack_0.2.0_all.deb ./taxsuite_0.2.0_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -127,6 +127,14 @@ forwarding on the router.
 3. Press **Copy filed documents from Paperless into TaxVault** on the Documents page
    (or run `taxsuite sync`). Each copy is checked; nothing is moved or deleted.
 
+## Reading amounts from W-2s and 1099s
+
+On the **Review queue** page, press **Read amounts from documents in Paperless**. It reads the
+boxes of every W-2, 1099-INT, 1099-DIV, 1099-NEC, 1099-R and SSA-1099 (set the Document type
+in Paperless first) using fixed rules, not AI. Compare each amount with the paper form,
+correct it if needed and approve it. Approved amounts are added up on the **Income** page.
+Nothing is used before you approve it.
+
 ## Commands
 
 | Command | What it does |
@@ -137,6 +145,7 @@ forwarding on the router.
 | `taxsuite logins` | Shows the generated logins |
 | `taxsuite new-year 2027` | Makes the folders for a tax year |
 | `taxsuite sync` | Copies filed documents from Paperless into TaxVault |
+| `taxsuite read-numbers` | Reads W-2/1099 amounts into the review queue |
 | `taxsuite backup [folder]` | Makes one backup file and checks it |
 | `taxsuite reset-panel-password` | Makes a new Control Panel password |
 
@@ -149,6 +158,5 @@ python3 -m unittest discover -s tests       # runs the tests
 
 ## Not done yet
 
-Reading W-2 and 1099 boxes into the review queue, the Income, Deductions, Ledger and
-Summary pages, the Docassemble checklist interview, Hermes, and the panel's admin
+1099-B and 1098 reading, AI receipt categories, the Deductions, Ledger and Summary pages, the Docassemble checklist interview, Hermes, and the panel's admin
 helper for power and service actions.

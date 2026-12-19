@@ -3,7 +3,6 @@
 Python standard library only. Runs as the owner (systemd unit taxsuite-panel@<user>).
 """
 
-import datetime
 import email.parser
 import email.policy
 import html
@@ -17,7 +16,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, backup, config, paperless, stack, vault
+from . import __version__, backup, config, extract, paperless, stack, vault
 
 SESSION_HOURS = 12
 MAX_UPLOAD = 60 * 1024 * 1024
@@ -27,7 +26,7 @@ JOBS: dict[str, dict] = {}
 LOCK = threading.Lock()
 
 NAV = [("/", "Home"), ("/documents", "Documents"), ("/checklist", "Checklist"),
-       ("/review", "Review queue"), ("/backups", "Backups"), ("/settings", "Settings")]
+       ("/review", "Review queue"), ("/income", "Income"), ("/backups", "Backups"), ("/settings", "Settings")]
 
 CSS = """
 :root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--mute:#5b6476;--line:#dfe3ea;--accent:#1f5fbf;
@@ -168,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
         if sess is None:
             return self.redirect("/login")
         routes = {"/": self.home, "/documents": self.documents, "/checklist": self.checklist,
-                  "/review": self.review, "/backups": self.backups, "/settings": self.settings}
+                  "/review": self.review, "/income": self.income, "/backups": self.backups, "/settings": self.settings}
         if path in routes:
             return routes[path](sess)
         self.send("<h1>Not found</h1>", 404)
@@ -189,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
         actions = {"/logout": self.logout, "/stack": self.act_stack, "/upload": self.act_upload,
                    "/sync": self.act_sync, "/checklist": self.act_checklist, "/review": self.act_review,
                    "/backup": self.act_backup, "/settings": self.act_settings,
-                   "/paperless-setup": self.act_paperless_setup}
+                   "/paperless-setup": self.act_paperless_setup, "/read-numbers": self.act_read}
         if path in actions:
             return actions[path](form, sess)
         self.send("<h1>Not found</h1>", 404)
@@ -345,30 +344,55 @@ document under that year and category.</p></div>
 </table><p><button>Save</button></p></form></div>"""
         self.page("Checklist", body, sess)
 
-    def queue_path(self, year: int) -> Path:
-        return config.vault_path() / str(year) / "08-Workpapers" / "review-queue.json"
-
     def queue(self, year: int) -> list[dict]:
-        path = self.queue_path(year)
-        return json.loads(path.read_text()) if path.exists() else []
+        return extract.load_queue(year)
 
     def review(self, sess):
         year = self.year()
         items = self.queue(year)
         pending = [i for i in items if i.get("status") == "pending"]
-        rows = "".join(
-            f"<tr><td>{esc(i.get('document', ''))}</td><td>{esc(i.get('field', ''))}</td>"
-            f"<td><b>{esc(i.get('value', ''))}</b></td><td>{esc(i.get('source', ''))}</td><td>"
-            f"{self.button(sess, '/review', 'Approve', {'id': i['id'], 'do': 'approve'})} "
-            f"{self.button(sess, '/review', 'Reject', {'id': i['id'], 'do': 'reject'}, plain=True)}</td></tr>"
-            for i in pending)
+        host = (self.headers.get("Host") or "localhost").split(":")[0]
+        rows = ""
+        for i in pending:
+            doc = esc(i.get("document", ""))
+            if i.get("doc_id"):
+                doc = (f'<a href="http://{esc(host)}:8000/documents/{int(i["doc_id"])}/details" '
+                       f'target="_blank" rel="noopener">{doc}</a>')
+            note = f'<br><span class="warn">{esc(i["note"])}</span>' if i.get("note") else ""
+            rows += (f"<tr><td>{doc}<br><span class='mute'>{esc(i.get('form', ''))}</span></td>"
+                     f"<td>{esc(i.get('field', ''))}{note}</td><td>"
+                     f'<form method="post" action="/review?year={year}" class="inline">{self.csrf(sess)}'
+                     f'<input type="hidden" name="id" value="{esc(i["id"])}">'
+                     f'<input name="value" value="{esc(i.get("value", ""))}" size="11" inputmode="decimal"> '
+                     f'<button name="do" value="approve">Approve</button> '
+                     f'<button name="do" value="reject" class="plain">Reject</button></form></td></tr>')
         done = len(items) - len(pending)
-        body = f"""<div class="card"><p>Numbers read from documents wait here until you approve them.
-Nothing is used in a summary before that.</p>
-<table><tr><th>Document</th><th>Field</th><th>Value</th><th>Read by</th><th></th></tr>
-{rows or "<tr><td colspan=5 class='mute'>Nothing waiting. Reading W-2 and 1099 boxes comes in the next version.</td></tr>"}
-</table><p class="mute">{done} already reviewed.</p></div>"""
+        body = f"""<div class="card"><p>Amounts read from your W-2, 1099 and SSA-1099 documents wait here.
+Compare each one with the paper form, fix it if needed, then approve it. Only approved amounts appear on the
+Income page.</p>
+<p>{self.button(sess, "/read-numbers", "Read amounts from documents in Paperless")}</p>{self.job_note("read")}
+<table><tr><th>Document</th><th>Box</th><th>Amount</th></tr>
+{rows or "<tr><td colspan=3 class='mute'>Nothing waiting.</td></tr>"}
+</table><p class="mute">{done} already reviewed. Reading uses fixed rules, not AI, and can miss boxes or misread
+blurry scans. Check every amount.</p></div>"""
         self.page("Review queue", body, sess)
+
+    def income(self, sess):
+        year = self.year()
+        groups = extract.income_summary(year)
+        rows = ""
+        for g in groups:
+            docs = "".join(f"<li>{esc(d['document'])}: {esc(d['value'])}</li>" for d in g["documents"])
+            rows += (f"<tr><td>{esc(g['form'])}</td><td><details><summary>{esc(g['field'])}</summary>"
+                     f"<ul>{docs}</ul></details></td><td style='text-align:right'><b>{g['total']:,.2f}</b></td></tr>")
+        pending = sum(1 for i in self.queue(year) if i.get("status") == "pending")
+        wait = (f'<p class="warn">{pending} amounts still wait in the <a href="/review?year={year}">review queue</a>'
+                " and are not counted here.</p>") if pending else ""
+        body = f"""<div class="card">{wait}<table><tr><th>Form</th><th>Box</th><th style="text-align:right">
+Total</th></tr>{rows or "<tr><td colspan=3 class='mute'>No approved amounts yet.</td></tr>"}</table>
+<p class="mute">Totals of the amounts you approved, added up across documents. This is a worksheet for
+entering your return, not a tax calculation.</p></div>"""
+        self.page("Income", body, sess)
 
     def backups(self, sess):
         settings = config.load_settings()
@@ -451,17 +475,20 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
     def act_review(self, form, sess):
         year = self.year()
         with LOCK:
-            items = self.queue(year)
-            for it in items:
-                if it.get("id") == form.get("id") and it.get("status") == "pending":
-                    it["status"] = "approved" if form.get("do") == "approve" else "rejected"
-                    it["reviewed"] = datetime.datetime.now().isoformat(timespec="seconds")
-            path = self.queue_path(year)
-            if items:
-                tmp = path.with_suffix(".tmp")
-                tmp.write_text(json.dumps(items, indent=2) + "\n")
-                tmp.replace(path)
-        self.redirect(f"/review?year={year}", "Saved.")
+            msg = extract.review(year, form.get("id", ""), form.get("do") == "approve", form.get("value"))
+        self.redirect(f"/review?year={year}", msg)
+
+    def act_read(self, form, sess):
+        def read():
+            r = extract.read_from_paperless()
+            text = f"Looked at {r['documents']} documents and added {r['added']} amounts."
+            if r["no_numbers"]:
+                text += " No amounts found in: " + ", ".join(r["no_numbers"][:5]) + "."
+            if r["no_tax_year"]:
+                text += f" {r['no_tax_year']} have no Tax Year set, so their date's year was used."
+            return text
+        run_job("read", read)
+        self.redirect(f"/review?year={self.year()}", "Reading documents.")
 
     def act_backup(self, form, sess):
         def make():

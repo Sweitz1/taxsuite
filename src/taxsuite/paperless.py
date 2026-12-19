@@ -90,3 +90,29 @@ def recent_documents(limit: int = 15) -> list[dict]:
         "created": (d.get("created") or "")[:10],
         "type": types.get(d.get("document_type"), "Not sorted yet"),
     } for d in page.get("results", [])]
+
+
+def documents_with_text(type_names: list[str]) -> list[dict]:
+    """Documents of the given types, with their text and tax year."""
+    types = {d["name"]: d["id"] for d in _all("/api/document_types/")}
+    ids = [str(types[n]) for n in type_names if n in types]
+    if not ids:
+        return []
+    fields = {f["name"]: f["id"] for f in _all("/api/custom_fields/")}
+    year_field = fields.get(vault.TAX_YEAR_FIELD)
+    names = {v: k for k, v in types.items()}
+    docs = _all("/api/documents/?document_type__id__in=" + ",".join(ids)
+                + "&fields=id,title,content,created,document_type,custom_fields")
+    out = []
+    for d in docs:
+        year = None
+        for cf in d.get("custom_fields") or []:
+            if cf.get("field") == year_field and str(cf.get("value") or "").isdigit():
+                year = int(cf["value"])
+        if year is None and (d.get("created") or "")[:4].isdigit():
+            year = int(d["created"][:4])
+        out.append({"id": d["id"], "title": d.get("title", ""), "content": d.get("content") or "",
+                    "type": names.get(d.get("document_type"), ""), "year": year,
+                    "has_tax_year": year_field is not None and any(
+                        cf.get("field") == year_field and cf.get("value") for cf in d.get("custom_fields") or [])})
+    return out
