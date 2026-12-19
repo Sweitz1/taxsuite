@@ -3,6 +3,7 @@
 import json
 import shutil
 import subprocess
+import urllib.error
 import urllib.request
 
 from . import config
@@ -91,6 +92,10 @@ def disk_free_gb(path: str) -> float:
     return round(shutil.disk_usage(path).free / 1e9, 1)
 
 
+class ModelError(RuntimeError):
+    pass
+
+
 def pull_model(name: str, settings: dict | None = None) -> str:
     """Download a model through Ollama's own API (no password needed). Can take many minutes."""
     if config.DEMO:
@@ -99,6 +104,17 @@ def pull_model(name: str, settings: dict | None = None) -> str:
     req = urllib.request.Request(settings["ollama_url"] + "/api/pull",
                                  data=json.dumps({"model": name, "stream": False}).encode(),
                                  headers={"Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(req, timeout=3600) as resp:
-        answer = json.load(resp)
+    try:
+        with urllib.request.urlopen(req, timeout=3600) as resp:
+            answer = json.load(resp)
+    except urllib.error.HTTPError as exc:  # Ollama explains in the body, e.g. "file does not exist"
+        try:
+            reason = json.load(exc).get("error", str(exc))
+        except ValueError:
+            reason = str(exc)
+        raise ModelError(reason) from exc
+    except OSError as exc:
+        raise ModelError("the AI program (Ollama) did not answer. Run  taxsuite assistant-setup") from exc
+    if answer.get("error"):
+        raise ModelError(answer["error"])
     return answer.get("status", "done")

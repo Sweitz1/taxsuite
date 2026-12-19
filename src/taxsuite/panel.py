@@ -323,13 +323,18 @@ on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></
             if config.DEMO:
                 state = '<span class="mute">not used in the demo</span>'
             elif not r:
-                state = '<span class="bad">not created</span>' if name not in ("docassemble", "docuseal") or settings[name] \
-                    else '<span class="mute">turned off in Settings</span>'
+                state = ('<span class="bad">not created: press Start everything</span>'
+                         if name not in ("docassemble", "docuseal") or settings[name]
+                         else '<span class="mute">off (optional, turn on in Settings)</span>')
             else:
                 ok = r["state"] == "running" and r["health"] in ("", "healthy")
                 cls = "ok" if ok else ("warn" if r["state"] == "running" else "bad")
                 state = f'<span class="{cls}">{esc(r["status"] or r["state"])}</span>'
-            link = f'<a href="http://{esc(host)}:{port}/" target="_blank" rel="noopener">open</a>' if port else ""
+                if r["state"] == "running" and r["health"] == "starting" or (name == "docassemble" and not ok):
+                    state += ' <span class="mute">(the first start can take 15 minutes)</span>'
+            running = bool(r) and r["state"] == "running"
+            link = (f'<a href="http://{esc(host)}:{port}/" target="_blank" rel="noopener">open</a>'
+                    if port and running and not config.DEMO else "")
             return f"<tr><td>{label}</td><td>{state}</td><td>{link}</td></tr>"
 
         ai = stack.ollama_status(settings)
@@ -1513,7 +1518,8 @@ Docassemble interview. {"Docassemble is on." if s["docassemble"] else "Turn Doca
 <p>To install everything in one step, run <code>taxsuite assistant-setup</code> in the Terminal, then open
 <b>Tax Suite Assistant</b> from the Desktop. The assistant gets no terminal, web or file tools, so it cannot run
 commands, go online or read your documents.</p>
-<p>{self.button(sess, "/pull-model", "Download the chosen models now", plain=True)}</p>{self.job_note("pull")}</div>
+<p>{self.button(sess, "/pull-model", "Download the chosen models now", plain=True) if stack.ollama_status(s)["running"]
+     else "<b>The AI program is not installed yet.</b> Run <code>taxsuite assistant-setup</code> in the Terminal first."}</p>{self.job_note("pull")}</div>
 <div class="card"><h2>Pi</h2><p>{self.button(sess, "/admin", "Restart the local AI", {"do": "restart-ollama"}, plain=True)}
 {self.button(sess, "/admin", "Restart Docker", {"do": "restart-docker"}, plain=True)}</p>
 <form method="post" action="/admin?year={self.year()}">{self.csrf(sess)}<p><label><input type="checkbox" name="sure"
@@ -1777,12 +1783,19 @@ the only thing the Tax Suite sends out of your home.</p></div>"""
     def act_pull_model(self, form, sess):
         s = config.load_settings()
 
+        if not stack.ollama_status(s)["running"]:
+            return self.redirect(f"/settings?year={self.year()}", "The AI program (Ollama) is not installed or not "
+                                 "running yet. In the Terminal run:  taxsuite assistant-setup")
+
         def pull():
-            done = []
+            notes = []
             for m in dict.fromkeys([s["ollama_model"], s["assistant_model"]]):
-                stack.pull_model(m, s)
-                done.append(m)
-            return "Downloaded " + ", ".join(done) + "."
+                try:
+                    stack.pull_model(m, s)
+                    notes.append(f"{m} downloaded")
+                except stack.ModelError as exc:
+                    notes.append(f"{m} failed: {exc}")
+            return "; ".join(notes) + "."
         run_job("pull", pull)
         self.redirect(f"/settings?year={self.year()}", "Downloading. This can take a while; reload to check.")
 

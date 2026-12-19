@@ -358,3 +358,27 @@ class PrinterCareTests(unittest.TestCase):
             pdf = devices.test_page_pdf(Path(tmp) / "t.pdf")
             page = PdfReader(str(pdf)).pages[0]
             self.assertEqual((round(float(page.mediabox.width)), round(float(page.mediabox.height))), (612, 792))
+
+
+class ModelDownloadTests(unittest.TestCase):
+    def test_ollama_errors_are_explained(self):
+        import io
+        import urllib.error
+        from taxsuite import stack
+        saved = stack.urllib.request.urlopen
+        try:
+            def refused(*a, **k):
+                raise urllib.error.URLError("Connection refused")
+            stack.urllib.request.urlopen = refused
+            with self.assertRaises(stack.ModelError) as ctx:
+                stack.pull_model("lfm3:1.7b", dict(config.DEFAULTS))
+            self.assertIn("assistant-setup", str(ctx.exception))
+
+            def missing(req, timeout):
+                raise urllib.error.HTTPError(req.full_url, 500, "x", {}, io.BytesIO(b'{"error":"file does not exist"}'))
+            stack.urllib.request.urlopen = missing
+            with self.assertRaises(stack.ModelError) as ctx:
+                stack.pull_model("nope:1b", dict(config.DEFAULTS))
+            self.assertEqual(str(ctx.exception), "file does not exist")
+        finally:
+            stack.urllib.request.urlopen = saved
