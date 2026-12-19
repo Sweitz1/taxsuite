@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ] && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || true
+  # Restart running panels so an upgrade takes effect. Never starts new ones.
+  systemctl try-restart 'taxsuite-panel@*.service' || true
+fi
+if [ "$1" = "configure" ] && [ -z "$2" ]; then
+  echo ""
+  echo "Tax Suite installed. Next, as your normal user (no sudo), run:"
+  echo "    taxsuite setup"
+fi
+exit 0

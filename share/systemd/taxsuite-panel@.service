@@ -1,0 +1,16 @@
+[Unit]
+Description=Tax Suite Control Panel for %i
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=%i
+ExecStart=/usr/bin/taxsuite panel
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

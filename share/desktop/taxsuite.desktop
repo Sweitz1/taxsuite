@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Tax Suite
+Comment=Open the Tax Suite Control Panel
+Exec=xdg-open http://localhost:8800
+Icon=taxsuite
+Terminal=false
+Categories=Office;Finance;

@@ -1,0 +1,11 @@
+Package: taxsuite-stack
+Version: @VERSION@
+Architecture: all
+Maintainer: Tax Suite owner <noreply@localhost>
+Section: misc
+Priority: optional
+Depends: docker-ce | docker.io, docker-compose-plugin | docker-compose (>= 2.20), tesseract-ocr, libreoffice-calc, jq, curl, python3 (>= 3.11)
+Recommends: ufw, gnucash, simple-scan, libreoffice-writer, keepassxc, chromium
+Description: Tax Suite system requirements
+ Pulls in Docker, OCR, a spreadsheet and the tools the Tax Suite needs.
+ Installs no files of its own.

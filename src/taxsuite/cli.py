@@ -1,0 +1,191 @@
+"""The `taxsuite` command."""
+
+import argparse
+import getpass
+import os
+import shutil
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+from . import __version__, backup, config, paperless, stack, vault
+
+
+def say(text: str = "") -> None:
+    print(text, flush=True)
+
+
+def step(n: int, total: int, text: str) -> None:
+    say(f"\n[{n}/{total}] {text}")
+
+
+def yes(question: str) -> bool:
+    try:
+        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def cmd_setup(args) -> int:
+    """First-time setup. Safe to run again: it only adds what is missing."""
+    total = 6
+    user = getpass.getuser()
+    if os.geteuid() == 0:
+        say("Run this as your normal user, without sudo:  taxsuite setup")
+        return 1
+
+    step(1, total, "Checking Docker")
+    if not shutil.which("docker"):
+        say("Docker is not installed. Install the taxsuite-stack package first.")
+        return 1
+    if not config.user_in_docker_group():
+        say(f"Your user '{user}' is not allowed to use Docker yet. Adding it now (asks for your password).")
+        if subprocess.run(["sudo", "usermod", "-aG", "docker", user]).returncode != 0:
+            return 1
+        say("Done. Now restart the Pi (or log out and back in), then run  taxsuite setup  again.")
+        return 0
+    say("OK")
+
+    step(2, total, "Creating settings, logins and TaxVault folders")
+    settings = config.load_settings()
+    config.save_settings(settings)
+    created = config.ensure_secrets()
+    this_year = vault.current_tax_year()
+    for y in (this_year, this_year - 1):
+        vault.init_year(y)
+    stack.ensure_data_dirs(settings)
+    say(f"TaxVault: {config.vault_path(settings)}  (years {this_year - 1} and {this_year})")
+    say("New logins created for: " + (", ".join(created) if created else "none (kept the existing ones)"))
+
+    step(3, total, "Downloading and starting the containers (the first time takes 10 to 30 minutes)")
+    if stack.pull() != 0 or stack.up() != 0:
+        say("Docker reported an error above. Copy the last 20 lines and ask for help.")
+        return 1
+
+    step(4, total, "Waiting for Paperless to finish starting")
+    if not paperless.wait_ready(900, on_wait=lambda: say("  still starting...")):
+        say("Paperless did not answer within 15 minutes. Run  taxsuite status  and ask for help.")
+        return 1
+    result = paperless.bootstrap()
+    say(f"OK. Added {len(result['document_types'])} document types and the Tax Year field.")
+
+    step(5, total, "Starting the Control Panel (asks for your password)")
+    unit = f"taxsuite-panel@{user}.service"
+    if subprocess.run(["sudo", "systemctl", "enable", "--now", unit]).returncode != 0:
+        say(f"Could not start {unit}.")
+        return 1
+    desktop = Path.home() / "Desktop"
+    if desktop.is_dir() and not (desktop / "taxsuite.desktop").exists():
+        shutil.copy("/usr/share/applications/taxsuite.desktop", desktop / "taxsuite.desktop")
+        (desktop / "taxsuite.desktop").chmod(0o755)
+    say("OK")
+
+    step(6, total, "Checking the local AI")
+    ai = stack.ollama_status(settings)
+    if ai["has_model"]:
+        say(f"OK, {settings['ollama_model']} is ready.")
+    else:
+        say("Not set up yet. That is optional for now. When you want it, run:  taxsuite ai-setup")
+
+    say("\nAll done.")
+    say(f"Open the Control Panel:  http://localhost:{settings['panel_port']}")
+    say("See your logins with:    taxsuite logins")
+    return 0
+
+
+def cmd_status(args) -> int:
+    rows = stack.status()
+    if not rows:
+        say("No containers found. Run:  taxsuite start")
+    for r in rows:
+        say(f"{r['service']:<12} {r['status'] or r['state']}")
+    ai = stack.ollama_status()
+    say(f"{'ollama':<12} " + ("running, models: " + ", ".join(ai["models"]) if ai["running"] else "not running"))
+    say(f"{'disk free':<12} {stack.disk_free_gb(str(Path.home()))} GB")
+    return 0
+
+
+def cmd_logins(args) -> int:
+    if not config.LOGINS_FILE.exists():
+        say("No logins file. Run  taxsuite setup  first, or  taxsuite reset-panel-password.")
+        return 1
+    say(config.LOGINS_FILE.read_text())
+    return 0
+
+
+def cmd_ai_setup(args) -> int:
+    settings = config.load_settings()
+    if not shutil.which("ollama"):
+        cache = Path.home() / ".cache" / "taxsuite"
+        cache.mkdir(parents=True, exist_ok=True)
+        script = cache / "ollama-install.sh"
+        say("Ollama is not installed. Downloading its official install script to a file first.")
+        urllib.request.urlretrieve("https://ollama.com/install.sh", script)
+        say(f"Saved {script} ({script.stat().st_size} bytes). You can read it with:  less {script}")
+        if not yes("Run it now? It installs Ollama as a system service and asks for your password."):
+            return 0
+        if subprocess.run(["sh", str(script)]).returncode != 0:
+            return 1
+    model = settings["ollama_model"]
+    say(f"Downloading the {model} model (about 1.3 GB)...")
+    return subprocess.run(["ollama", "pull", model]).returncode
+
+
+def cmd_firewall(args) -> int:
+    """Let other devices on the home network reach the panel, and nobody else."""
+    if not shutil.which("ufw"):
+        say("ufw is not installed; nothing to do.")
+        return 0
+    port = str(config.load_settings()["panel_port"])
+    for net in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12"):
+        subprocess.run(["sudo", "ufw", "allow", "from", net, "to", "any", "port", port, "proto", "tcp"])
+    say("Done. Note: Docker opens ports 8000 and 8080 itself. Keep router port forwarding off.")
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="taxsuite", description="Personal tax document suite")
+    parser.add_argument("--version", action="version", version=__version__)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("setup", help="first-time setup (safe to run again)").set_defaults(func=cmd_setup)
+    sub.add_parser("status", help="show what is running").set_defaults(func=cmd_status)
+    sub.add_parser("start", help="start the containers").set_defaults(func=lambda a: stack.up())
+    sub.add_parser("stop", help="stop the containers").set_defaults(func=lambda a: stack.down())
+    sub.add_parser("logins", help="show the generated logins").set_defaults(func=cmd_logins)
+    sub.add_parser("ai-setup", help="install Ollama and the AI model").set_defaults(func=cmd_ai_setup)
+    sub.add_parser("firewall", help="allow the panel on the home network").set_defaults(func=cmd_firewall)
+
+    p = sub.add_parser("new-year", help="create the folders for a tax year")
+    p.add_argument("year", type=int)
+    p.set_defaults(func=lambda a: say(str(vault.init_year(a.year))) or 0)
+
+    sub.add_parser("sync", help="copy filed documents from Paperless into TaxVault").set_defaults(
+        func=lambda a: say(str(vault.sync_from_paperless())) or 0)
+
+    p = sub.add_parser("backup", help="make a backup file")
+    p.add_argument("dest", nargs="?", help="folder to write it to (default ~/TaxSuite-Backups)")
+    p.set_defaults(func=lambda a: say(str(backup.create(a.dest))) or 0)
+
+    def reset(a):
+        config.reset_panel_password()
+        say("New panel password saved. See it with:  taxsuite logins")
+        return 0
+    sub.add_parser("reset-panel-password", help="make a new Control Panel password").set_defaults(func=reset)
+
+    p = sub.add_parser("panel", help="run the Control Panel (systemd does this)")
+    p.add_argument("--port", type=int)
+    p.set_defaults(func=lambda a: __import__("taxsuite.panel", fromlist=["serve"]).serve(a.port) or 0)
+
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args) or 0)
+    except KeyboardInterrupt:
+        return 130
+    except paperless.PaperlessError as exc:
+        say(str(exc))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

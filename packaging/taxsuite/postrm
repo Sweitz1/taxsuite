@@ -1,0 +1,7 @@
+#!/bin/sh
+# Your documents, settings and logins in your home folder are kept on purpose,
+# even on purge. The containers are left as they are; stop them with
+# "taxsuite stop" before removing if you want.
+set -e
+if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
+exit 0

@@ -1,0 +1,19 @@
+# Code only. Never commit tax data, logins or build output.
+build/
+dist/
+__pycache__/
+*.pyc
+TaxVault/
+*.tar.gz
+*.env
+!packaging/paperless.env
+LOGINS.txt
+*.pdf
+*.jpg
+*.jpeg
+*.png
+*.tif
+*.tiff
+*.csv
+*.gnucash
+*.kdbx

@@ -1,0 +1,502 @@
+"""Tax Suite Control Panel: one web page for the whole suite, on port 8800.
+
+Python standard library only. Runs as the owner (systemd unit taxsuite-panel@<user>).
+"""
+
+import datetime
+import email.parser
+import email.policy
+import html
+import json
+import re
+import secrets
+import threading
+import time
+import urllib.parse
+from http import cookies
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import __version__, backup, config, paperless, stack, vault
+
+SESSION_HOURS = 12
+MAX_UPLOAD = 60 * 1024 * 1024
+SESSIONS: dict[str, dict] = {}
+FAILED: dict[str, list[float]] = {}
+JOBS: dict[str, dict] = {}
+LOCK = threading.Lock()
+
+NAV = [("/", "Home"), ("/documents", "Documents"), ("/checklist", "Checklist"),
+       ("/review", "Review queue"), ("/backups", "Backups"), ("/settings", "Settings")]
+
+CSS = """
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--mute:#5b6476;--line:#dfe3ea;--accent:#1f5fbf;
+--ok:#1d7a46;--warn:#a26200;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#14171c;--card:#1d2129;--ink:#e8ebf0;--mute:#a1a9b8;
+--line:#30363f;--accent:#7aa7ff;--ok:#5cc58a;--warn:#e0a84a;--bad:#ff8a80}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--card);border-bottom:1px solid var(--line);padding:.6rem 1rem;display:flex;
+flex-wrap:wrap;gap:.4rem 1rem;align-items:center}header b{margin-right:auto}
+nav a{color:var(--mute);text-decoration:none;padding:.3rem .5rem;border-radius:6px}
+nav a.on{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+main{max-width:980px;margin:1rem auto;padding:0 1rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem 1.2rem;margin-bottom:1rem}
+h1{font-size:1.4rem;margin:.2rem 0 1rem}h2{font-size:1.1rem;margin:0 0 .6rem}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.4rem .3rem;border-bottom:1px solid var(--line)}
+th{color:var(--mute);font-weight:600;font-size:.9rem}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.mute{color:var(--mute)}
+button,.btn{font:inherit;background:var(--accent);color:#fff;border:0;border-radius:7px;padding:.45rem .9rem;
+cursor:pointer;text-decoration:none;display:inline-block}button.plain{background:transparent;color:var(--accent);
+border:1px solid var(--line)}input,select{font:inherit;padding:.35rem .5rem;border:1px solid var(--line);
+border-radius:6px;background:var(--bg);color:var(--ink)}form.inline{display:inline}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1rem}
+.flash{padding:.6rem 1rem;border-radius:8px;margin-bottom:1rem;border:1px solid var(--line);background:var(--card)}
+details summary{cursor:pointer}code{font-size:.9em}
+"""
+
+
+def esc(value) -> str:
+    return html.escape(str(value), quote=True)
+
+
+def run_job(name: str, func, *args) -> None:
+    """Long work (backups, Paperless setup) runs in the background; the page shows its result."""
+    def target():
+        try:
+            JOBS[name] = {"state": "done", "result": func(*args), "at": time.time()}
+        except Exception as exc:  # shown to the owner on the page
+            JOBS[name] = {"state": "failed", "result": str(exc), "at": time.time()}
+    with LOCK:
+        if JOBS.get(name, {}).get("state") == "running":
+            return
+        JOBS[name] = {"state": "running", "at": time.time()}
+    threading.Thread(target=target, daemon=True).start()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "TaxSuite/" + __version__
+
+    # ---------- plumbing ----------
+    def log_message(self, fmt, *args):  # keep systemd logs short, never log form bodies
+        print(f"{self.address_string()} {self.command} {self.path.split('?')[0]} {args[1] if len(args) > 1 else ''}")
+
+    def session(self) -> dict | None:
+        jar = cookies.SimpleCookie(self.headers.get("Cookie", ""))
+        sid = jar["ts_session"].value if "ts_session" in jar else ""
+        sess = SESSIONS.get(sid)
+        if sess and sess["expires"] > time.time():
+            return sess
+        SESSIONS.pop(sid, None)
+        return None
+
+    def send(self, body: str, status: int = 200, headers: dict | None = None) -> None:
+        data = body.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'")
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def redirect(self, where: str, flash: str | None = None) -> None:
+        sess = self.session()
+        if sess is not None and flash:
+            sess["flash"] = flash
+        self.send_response(303)
+        self.send_header("Location", where)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def query(self) -> dict:
+        return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+
+    def year(self) -> int:
+        q = self.query().get("year", "")
+        return int(q) if q.isdigit() and 1990 < int(q) < 2100 else vault.current_tax_year()
+
+    def page(self, title: str, body: str, sess: dict) -> None:
+        path = urllib.parse.urlsplit(self.path).path
+        year = self.year()
+        nav = "".join(f'<a href="{href}?year={year}" class="{"on" if href == path else ""}">{label}</a>'
+                      for href, label in NAV)
+        years = sorted(set(vault.years()) | {year, vault.current_tax_year()}, reverse=True)
+        picker = (f'<form method="get" action="{esc(path)}" class="inline"><select name="year">'
+                  + "".join(f'<option {"selected" if y == year else ""}>{y}</option>' for y in years)
+                  + '</select> <button class="plain">Tax year</button></form>')
+        flash = sess.pop("flash", None)
+        flash_html = f'<div class="flash">{esc(flash)}</div>' if flash else ""
+        self.send(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} · Tax Suite</title>
+<style>{CSS}</style></head><body><header><b>Tax Suite</b><nav>{nav}</nav>{picker}
+<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{sess['csrf']}">
+<button class="plain">Sign out</button></form></header><main>{flash_html}<h1>{esc(title)} · {year}</h1>{body}
+<p class="mute">Tax Suite {__version__}. The AI only sorts and reads documents; every number waits for your approval.</p>
+</main></body></html>""")
+
+    def form(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_UPLOAD:
+            raise ValueError("That upload is larger than 60 MB.")
+        raw = self.rfile.read(length)
+        ctype = self.headers.get("Content-Type", "")
+        if ctype.startswith("multipart/form-data"):
+            msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
+                b"Content-Type: " + ctype.encode() + b"\r\n\r\n" + raw)
+            out = {"_files": []}
+            for part in msg.iter_parts():
+                name = part.get_param("name", header="content-disposition")
+                filename = part.get_filename()
+                if filename:
+                    out["_files"].append((filename, part.get_payload(decode=True)))
+                elif name:
+                    out[name] = part.get_content().strip()
+            return out
+        return dict(urllib.parse.parse_qsl(raw.decode(), keep_blank_values=True))
+
+    # ---------- routing ----------
+    def do_GET(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path == "/login":
+            return self.login_page()
+        sess = self.session()
+        if sess is None:
+            return self.redirect("/login")
+        routes = {"/": self.home, "/documents": self.documents, "/checklist": self.checklist,
+                  "/review": self.review, "/backups": self.backups, "/settings": self.settings}
+        if path in routes:
+            return routes[path](sess)
+        self.send("<h1>Not found</h1>", 404)
+
+    def do_POST(self):
+        path = urllib.parse.urlsplit(self.path).path
+        try:
+            form = self.form()
+        except ValueError as exc:
+            return self.send(f"<p>{esc(exc)}</p>", 413)
+        if path == "/login":
+            return self.login(form)
+        sess = self.session()
+        if sess is None:
+            return self.redirect("/login")
+        if not secrets.compare_digest(form.get("csrf", ""), sess["csrf"]):
+            return self.send("<p>This form expired. Go back and reload the page.</p>", 403)
+        actions = {"/logout": self.logout, "/stack": self.act_stack, "/upload": self.act_upload,
+                   "/sync": self.act_sync, "/checklist": self.act_checklist, "/review": self.act_review,
+                   "/backup": self.act_backup, "/settings": self.act_settings,
+                   "/paperless-setup": self.act_paperless_setup}
+        if path in actions:
+            return actions[path](form, sess)
+        self.send("<h1>Not found</h1>", 404)
+
+    # ---------- login ----------
+    def login_page(self, error: str = ""):
+        msg = f'<p class="bad">{esc(error)}</p>' if error else ""
+        self.send(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · Tax Suite</title>
+<style>{CSS}</style></head><body><main style="max-width:380px"><div class="card"><h1>Tax Suite</h1>{msg}
+<form method="post" action="/login"><p><label>Password<br><input type="password" name="password"
+autocomplete="current-password" autofocus required style="width:100%"></label></p>
+<button>Sign in</button></form><p class="mute">The password is in <code>~/.config/taxsuite/LOGINS.txt</code>
+on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></html>""")
+
+    def login(self, form):
+        ip = self.client_address[0]
+        recent = [t for t in FAILED.get(ip, []) if t > time.time() - 600]
+        if len(recent) >= 8:
+            return self.login_page("Too many tries. Wait ten minutes and try again.")
+        if not config.check_password(form.get("password", "")):
+            FAILED[ip] = recent + [time.time()]
+            time.sleep(1)
+            return self.login_page("That password is not right.")
+        FAILED.pop(ip, None)
+        sid = secrets.token_urlsafe(32)
+        SESSIONS[sid] = {"expires": time.time() + SESSION_HOURS * 3600, "csrf": secrets.token_urlsafe(24)}
+        self.send_response(303)
+        self.send_header("Set-Cookie", f"ts_session={sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_HOURS * 3600}")
+        self.send_header("Location", "/")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def logout(self, form, sess):
+        jar = cookies.SimpleCookie(self.headers.get("Cookie", ""))
+        if "ts_session" in jar:
+            SESSIONS.pop(jar["ts_session"].value, None)
+        self.redirect("/login")
+
+    def csrf(self, sess) -> str:
+        return f'<input type="hidden" name="csrf" value="{sess["csrf"]}">'
+
+    def button(self, sess, action: str, label: str, extra: dict | None = None, plain: bool = False) -> str:
+        hidden = "".join(f'<input type="hidden" name="{esc(k)}" value="{esc(v)}">' for k, v in (extra or {}).items())
+        cls = ' class="plain"' if plain else ""
+        return (f'<form method="post" action="{action}?year={self.year()}" class="inline">'
+                f'{self.csrf(sess)}{hidden}<button{cls}>{esc(label)}</button></form>')
+
+    def job_note(self, name: str) -> str:
+        job = JOBS.get(name)
+        if not job:
+            return ""
+        if job["state"] == "running":
+            return '<p class="warn">Working on it. Reload this page in a minute.</p>'
+        cls = "ok" if job["state"] == "done" else "bad"
+        return f'<p class="{cls}">Last run: {esc(job["result"])}</p>'
+
+    # ---------- pages ----------
+    def home(self, sess):
+        settings = config.load_settings()
+        rows = stack.status()
+        by_service = {r["service"]: r for r in rows}
+        host = (self.headers.get("Host") or "localhost").split(":")[0]
+
+        def svc(name, label, port):
+            r = by_service.get(name)
+            if not r:
+                state = '<span class="bad">not created</span>' if name != "docassemble" or settings["docassemble"] \
+                    else '<span class="mute">turned off in Settings</span>'
+            else:
+                ok = r["state"] == "running" and r["health"] in ("", "healthy")
+                cls = "ok" if ok else ("warn" if r["state"] == "running" else "bad")
+                state = f'<span class="{cls}">{esc(r["status"] or r["state"])}</span>'
+            link = f'<a href="http://{esc(host)}:{port}/" target="_blank" rel="noopener">open</a>' if port else ""
+            return f"<tr><td>{label}</td><td>{state}</td><td>{link}</td></tr>"
+
+        ai = stack.ollama_status(settings)
+        if not ai["running"]:
+            ai_html = '<span class="bad">Ollama is not running</span>'
+        elif not ai["has_model"]:
+            ai_html = f'<span class="warn">Running, but {esc(settings["ollama_model"])} is not downloaded</span>'
+        else:
+            ai_html = f'<span class="ok">Ready with {esc(settings["ollama_model"])}</span>'
+        free = stack.disk_free_gb(str(Path.home()))
+        free_cls = "ok" if free > 8 else ("warn" if free > 3 else "bad")
+        year = self.year()
+        counts = vault.summary(year) if (config.vault_path() / str(year)).exists() else []
+        total = sum(r["count"] for r in counts)
+        body = f"""<div class="card"><h2>Health</h2><table><tr><th>Part</th><th>State</th><th></th></tr>
+{svc("paperless", "Paperless (documents)", 8000)}{svc("broker", "Paperless broker", None)}
+{svc("docassemble", "Docassemble (interviews)", 8080)}
+<tr><td>Local AI (Ollama)</td><td>{ai_html}</td><td></td></tr>
+<tr><td>Free disk space</td><td class="{free_cls}">{free} GB</td><td></td></tr></table>
+<p>{self.button(sess, "/stack", "Start everything", {"do": "up"})}
+{self.button(sess, "/stack", "Stop containers", {"do": "down"}, plain=True)}</p>{self.job_note("stack")}</div>
+<div class="grid"><div class="card"><h2>{year} documents</h2><p style="font-size:2rem;margin:0">{total}</p>
+<p><a href="/documents?year={year}">See them by category</a></p></div>
+<div class="card"><h2>Checklist</h2><p>{self.checklist_progress(year)}</p>
+<p><a href="/checklist?year={year}">Open the checklist</a></p></div>
+<div class="card"><h2>Review queue</h2><p>{len([i for i in self.queue(year) if i.get("status") == "pending"])} numbers waiting</p>
+<p><a href="/review?year={year}">Review them</a></p></div></div>"""
+        self.page("Home", body, sess)
+
+    def checklist_progress(self, year: int) -> str:
+        path = config.vault_path() / str(year) / "08-Workpapers" / "checklist.json"
+        if not path.exists():
+            return "Not started"
+        items = json.loads(path.read_text())
+        return f"{sum(1 for i in items if i.get('done'))} of {len(items)} done"
+
+    def documents(self, sess):
+        year = self.year()
+        root = config.vault_path() / str(year)
+        if not root.exists():
+            body = (f'<div class="card"><p>There is no {year} folder yet.</p>'
+                    f'{self.button(sess, "/sync", f"Create the {year} folders", {"do": "init"})}</div>')
+            return self.page("Documents", body, sess)
+        rows = ""
+        for r in vault.summary(year):
+            files = "".join(f"<li>{esc(f)}</li>" for f in r["files"]) or "<li class='mute'>empty</li>"
+            rows += (f"<tr><td><details><summary>{esc(r['category'])}</summary><ul>{files}</ul></details></td>"
+                     f"<td>{r['count']}</td></tr>")
+        try:
+            recent = paperless.recent_documents()
+            recent_html = "".join(f"<tr><td>{esc(d['title'])}</td><td>{esc(d['type'])}</td><td>{esc(d['created'])}</td></tr>"
+                                  for d in recent) or "<tr><td colspan=3 class='mute'>No documents yet</td></tr>"
+            recent_html = f"<table><tr><th>Title</th><th>Type</th><th>Date</th></tr>{recent_html}</table>"
+        except paperless.PaperlessError as exc:
+            recent_html = f'<p class="warn">{esc(exc)}</p>'
+        body = f"""<div class="card"><h2>Add documents</h2>
+<form method="post" action="/upload?year={year}" enctype="multipart/form-data">{self.csrf(sess)}
+<input type="file" name="files" multiple accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff"> <button>Send to Paperless</button></form>
+<p class="mute">Files go to <code>{esc(config.vault_path() / vault.INBOX)}</code>. Paperless reads them within a
+minute or two. In Paperless, set each document's <b>Document type</b> and <b>Tax Year</b>; it then files the
+document under that year and category.</p></div>
+<div class="card"><h2>Recently added in Paperless</h2>{recent_html}</div>
+<div class="card"><h2>TaxVault folders</h2><p class="mute"><code>{esc(root)}</code></p>
+<table><tr><th>Category</th><th>Files</th></tr>{rows}</table>
+<p>{self.button(sess, "/sync", "Copy filed documents from Paperless into TaxVault", {"do": "sync"})}</p>
+{self.job_note("sync")}<p class="mute">Copies are checked after copying. Nothing is moved or deleted.</p></div>"""
+        self.page("Documents", body, sess)
+
+    def checklist(self, sess):
+        year = self.year()
+        items = vault.load_checklist(year)
+        rows = "".join(
+            f'<tr><td><input type="checkbox" name="done_{i}" {"checked" if it.get("done") else ""}></td>'
+            f'<td>{esc(it["item"])}</td><td><input name="note_{i}" value="{esc(it.get("note", ""))}" '
+            f'style="width:100%"></td></tr>' for i, it in enumerate(items))
+        body = f"""<div class="card"><form method="post" action="/checklist?year={year}">{self.csrf(sess)}
+<table><tr><th>Got it</th><th>Document</th><th>Note</th></tr>{rows}
+<tr><td></td><td colspan=2><input name="new_item" placeholder="Add another item" style="width:100%"></td></tr>
+</table><p><button>Save</button></p></form></div>"""
+        self.page("Checklist", body, sess)
+
+    def queue_path(self, year: int) -> Path:
+        return config.vault_path() / str(year) / "08-Workpapers" / "review-queue.json"
+
+    def queue(self, year: int) -> list[dict]:
+        path = self.queue_path(year)
+        return json.loads(path.read_text()) if path.exists() else []
+
+    def review(self, sess):
+        year = self.year()
+        items = self.queue(year)
+        pending = [i for i in items if i.get("status") == "pending"]
+        rows = "".join(
+            f"<tr><td>{esc(i.get('document', ''))}</td><td>{esc(i.get('field', ''))}</td>"
+            f"<td><b>{esc(i.get('value', ''))}</b></td><td>{esc(i.get('source', ''))}</td><td>"
+            f"{self.button(sess, '/review', 'Approve', {'id': i['id'], 'do': 'approve'})} "
+            f"{self.button(sess, '/review', 'Reject', {'id': i['id'], 'do': 'reject'}, plain=True)}</td></tr>"
+            for i in pending)
+        done = len(items) - len(pending)
+        body = f"""<div class="card"><p>Numbers read from documents wait here until you approve them.
+Nothing is used in a summary before that.</p>
+<table><tr><th>Document</th><th>Field</th><th>Value</th><th>Read by</th><th></th></tr>
+{rows or "<tr><td colspan=5 class='mute'>Nothing waiting. Reading W-2 and 1099 boxes comes in the next version.</td></tr>"}
+</table><p class="mute">{done} already reviewed.</p></div>"""
+        self.page("Review queue", body, sess)
+
+    def backups(self, sess):
+        settings = config.load_settings()
+        rows = "".join(f"<tr><td>{esc(b['name'])}</td><td>{b['size_mb']} MB</td><td>{esc(b['when'])}</td></tr>"
+                       for b in backup.list_backups()) or "<tr><td colspan=3 class='mute'>No backups yet</td></tr>"
+        body = f"""<div class="card"><p>A backup holds TaxVault, the suite's settings and logins, and a full
+Paperless export, in one file in <code>{esc(settings["backup_dir"])}</code>. Copy that file to a USB drive.</p>
+<p>{self.button(sess, "/backup", "Make a backup now")}</p>{self.job_note("backup")}
+<table><tr><th>File</th><th>Size</th><th>Made</th></tr>{rows}</table></div>"""
+        self.page("Backups", body, sess)
+
+    def settings(self, sess):
+        s = config.load_settings()
+        body = f"""<div class="card"><form method="post" action="/settings?year={self.year()}">{self.csrf(sess)}
+<p><label><input type="checkbox" name="docassemble" {"checked" if s["docassemble"] else ""}> Run Docassemble
+(uses about 2 GB of memory)</label></p>
+<p><label>Time zone<br><input name="timezone" value="{esc(s["timezone"])}"></label></p>
+<p><label>Local AI model<br><input name="ollama_model" value="{esc(s["ollama_model"])}"></label></p>
+<p><label>Backup folder<br><input name="backup_dir" value="{esc(s["backup_dir"])}" style="width:100%"></label></p>
+<p><button>Save</button> <span class="mute">Docassemble and time zone changes apply the next time you press
+Start everything.</span></p></form></div>
+<div class="card"><h2>Paperless setup</h2><p>Creates the tax document types (W-2, 1099-INT, Receipt - Medical
+and so on) and the Tax Year field. Safe to run again.</p>
+{self.button(sess, "/paperless-setup", "Set up Paperless document types")}{self.job_note("paperless")}</div>
+<div class="card"><h2>Logins</h2><p>Generated logins are in <code>{esc(config.LOGINS_FILE)}</code>. On the Pi,
+run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></div>"""
+        self.page("Settings", body, sess)
+
+    # ---------- actions ----------
+    def act_stack(self, form, sess):
+        func = stack.up if form.get("do") == "up" else stack.down
+        run_job("stack", lambda: "Started." if func() == 0 else "Docker reported an error. Run 'taxsuite status' on the Pi.")
+        self.redirect(f"/?year={self.year()}", "Working on it.")
+
+    def act_upload(self, form, sess):
+        inbox = vault.ensure_inbox(config.vault_path())
+        saved = 0
+        for name, data in form.get("_files", []):
+            clean = re.sub(r"[^A-Za-z0-9._ -]", "_", Path(name).name).strip() or "upload"
+            if not clean.lower().endswith((".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff")):
+                continue
+            target = inbox / clean
+            n = 1
+            while target.exists():
+                target = inbox / f"{Path(clean).stem} ({n}){Path(clean).suffix}"
+                n += 1
+            target.write_bytes(data or b"")
+            saved += 1
+        self.redirect(f"/documents?year={self.year()}", f"{saved} file(s) sent to Paperless.")
+
+    def act_sync(self, form, sess):
+        year = self.year()
+        if form.get("do") == "init":
+            vault.init_year(year)
+            return self.redirect(f"/documents?year={year}", f"Created the {year} folders.")
+
+        def sync():
+            r = vault.sync_from_paperless()
+            text = f"{len(r['copied'])} copied, {r['skipped']} already there"
+            if r["failed"]:
+                text += f", {len(r['failed'])} failed the check: " + ", ".join(r["failed"][:5])
+            if r["not_filed"]:
+                text += f", {r['not_filed']} not filed by year yet"
+            return text
+        run_job("sync", sync)
+        self.redirect(f"/documents?year={year}", "Copying.")
+
+    def act_checklist(self, form, sess):
+        year = self.year()
+        items = vault.load_checklist(year)
+        for i, it in enumerate(items):
+            it["done"] = f"done_{i}" in form
+            it["note"] = form.get(f"note_{i}", "")[:300]
+        new = form.get("new_item", "").strip()[:200]
+        if new:
+            items.append({"item": new, "done": False, "note": ""})
+        vault.save_checklist(year, items)
+        self.redirect(f"/checklist?year={year}", "Saved.")
+
+    def act_review(self, form, sess):
+        year = self.year()
+        with LOCK:
+            items = self.queue(year)
+            for it in items:
+                if it.get("id") == form.get("id") and it.get("status") == "pending":
+                    it["status"] = "approved" if form.get("do") == "approve" else "rejected"
+                    it["reviewed"] = datetime.datetime.now().isoformat(timespec="seconds")
+            path = self.queue_path(year)
+            if items:
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(items, indent=2) + "\n")
+                tmp.replace(path)
+        self.redirect(f"/review?year={year}", "Saved.")
+
+    def act_backup(self, form, sess):
+        def make():
+            r = backup.create()
+            note = "" if r["paperless_export"] else " (Paperless export failed or Paperless is stopped)"
+            return f"{r['file']}, {r['files']} files, {r['size_mb']} MB{note}"
+        run_job("backup", make)
+        self.redirect(f"/backups?year={self.year()}", "Backup started.")
+
+    def act_settings(self, form, sess):
+        s = config.load_settings()
+        s["docassemble"] = form.get("docassemble") == "on"
+        tz = form.get("timezone", "").strip()
+        if re.fullmatch(r"[A-Za-z_]+(/[A-Za-z_+-]+)*", tz):
+            s["timezone"] = tz
+        model = form.get("ollama_model", "").strip()
+        if re.fullmatch(r"[A-Za-z0-9._:/-]{1,80}", model):
+            s["ollama_model"] = model
+        dest = form.get("backup_dir", "").strip()
+        if dest.startswith(("/", "~")):
+            s["backup_dir"] = dest
+        config.save_settings(s)
+        self.redirect(f"/settings?year={self.year()}", "Saved.")
+
+    def act_paperless_setup(self, form, sess):
+        def setup():
+            r = paperless.bootstrap()
+            return f"Created {len(r['document_types'])} document types and {len(r['custom_fields'])} fields."
+        run_job("paperless", setup)
+        self.redirect(f"/settings?year={self.year()}", "Setting up Paperless.")
+
+
+def serve(port: int | None = None, host: str = "0.0.0.0") -> None:
+    settings = config.load_settings()
+    port = port or int(settings["panel_port"])
+    server = ThreadingHTTPServer((host, port), Handler)
+    print(f"Tax Suite panel on http://{host}:{port}")
+    server.serve_forever()

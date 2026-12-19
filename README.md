@@ -1,0 +1,154 @@
+# Tax Suite
+
+A personal tax document suite for a Raspberry Pi 5 (8 GB) running Debian 13 (trixie).
+One web Control Panel on port 8800, Paperless for documents, optional Docassemble,
+and your files organized as `~/TaxVault/<YEAR>/<category>/`.
+
+For the owner's own taxes only. It does not calculate tax or file returns.
+The AI only sorts and reads documents; every number waits for your approval.
+
+This repository holds code only. Never add tax documents, logins or backups to it.
+
+## What gets installed
+
+| Package | What it does |
+|---|---|
+| `taxsuite-stack` | Pulls in Docker, Docker Compose, Tesseract OCR, LibreOffice Calc, jq, curl, Python. Recommends GnuCash, Document Scanner, KeePassXC, LibreOffice Writer, ufw. Installs no files itself. |
+| `taxsuite` | The `taxsuite` command, the Control Panel service, the container setup and a menu icon. |
+
+Pinned container versions (they change only when you install a newer `taxsuite` package):
+Paperless-ngx 3.6.2, Valkey 9.2.2, Docassemble 1.10.22.
+
+## Where your things live
+
+| Folder | What |
+|---|---|
+| `~/TaxVault/<YEAR>/` | Your documents by year: 01-Income, 02-Deductions, 03-Receipts, 04-Bank-Statements, 05-Ledger, 06-Filed-Return, 07-IRS-State-Letters, 08-Workpapers, 00-Unsorted |
+| `~/TaxVault/00-Inbox/` | Drop scans here. Paperless takes them in and removes them from this folder. |
+| `~/.config/taxsuite/` | Settings and the generated logins (only your user can read them) |
+| `~/.local/share/taxsuite/` | Paperless and Docassemble data |
+| `~/TaxSuite-Backups/` | Backups made from the panel or with `taxsuite backup` |
+
+Upgrading or removing the packages never touches these folders.
+
+## Fresh install, step by step
+
+Do these one at a time in the Terminal. Type or paste one line, press Enter, and wait
+for it to finish before the next.
+
+**1. Update the Pi.**
+
+```
+sudo apt update && sudo apt full-upgrade -y
+```
+
+It asks for your password (nothing shows while you type) and ends back at the prompt
+with no red `E:` lines.
+
+**2. Download the two .deb files** into your Downloads folder with Chromium:
+`taxsuite-stack_0.1.0_all.deb` and `taxsuite_0.1.0_all.deb`.
+
+**3. Go to the Downloads folder.**
+
+```
+cd ~/Downloads
+```
+
+**4. Install both packages.** apt also downloads Docker and the other tools, which takes
+a few minutes.
+
+```
+sudo apt install ./taxsuite-stack_0.1.0_all.deb ./taxsuite_0.1.0_all.deb
+```
+
+Answer `Y` if asked. The end of the output says:
+
+```
+Tax Suite installed. Next, as your normal user (no sudo), run:
+    taxsuite setup
+```
+
+**5. Run setup the first time.**
+
+```
+taxsuite setup
+```
+
+On a fresh Pi it stops after step 1 with
+`Done. Now restart the Pi (or log out and back in), then run taxsuite setup again.`
+That gives your user permission to use Docker. Restart the Pi.
+
+**6. Run setup again.**
+
+```
+taxsuite setup
+```
+
+This downloads the containers (10 to 30 minutes the first time) and ends with:
+
+```
+All done.
+Open the Control Panel:  http://localhost:8800
+See your logins with:    taxsuite logins
+```
+
+**7. See your logins.**
+
+```
+taxsuite logins
+```
+
+Save them in KeePassXC. Never paste them into a chat or an email.
+
+**8. Open the Control Panel** at <http://localhost:8800> and sign in with `PANEL_PASSWORD`.
+
+**Optional: the local AI.** Downloads Ollama's install script to a file, lets you read it,
+then installs it and the `llama3.2:1b` model.
+
+```
+taxsuite ai-setup
+```
+
+**Optional: use the panel from your phone on the home Wi-Fi.**
+
+```
+taxsuite firewall
+```
+
+Then open `http://<the Pi's name or address>:8800` on the phone. Never set up port
+forwarding on the router.
+
+## Filing documents
+
+1. Scan or save a document into `~/TaxVault/00-Inbox`, or use **Documents > Add documents** in the panel.
+2. In Paperless (port 8000), set the **Document type** (W-2, 1099-INT, Receipt - Medical and so on)
+   and the **Tax Year** field. A W-2 that arrives in January belongs to last year, so set Tax Year.
+   Paperless then stores it as `<Tax Year>/<category>/<title>` and learns to guess the type next time.
+3. Press **Copy filed documents from Paperless into TaxVault** on the Documents page
+   (or run `taxsuite sync`). Each copy is checked; nothing is moved or deleted.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `taxsuite setup` | First-time setup. Safe to run again: it only adds what is missing. |
+| `taxsuite status` | Shows the containers, Ollama and free disk space |
+| `taxsuite start` / `taxsuite stop` | Starts or stops the containers |
+| `taxsuite logins` | Shows the generated logins |
+| `taxsuite new-year 2027` | Makes the folders for a tax year |
+| `taxsuite sync` | Copies filed documents from Paperless into TaxVault |
+| `taxsuite backup [folder]` | Makes one backup file and checks it |
+| `taxsuite reset-panel-password` | Makes a new Control Panel password |
+
+## Building the packages
+
+```
+./build.sh                                  # writes dist/*.deb and dist/SHA256SUMS
+python3 -m unittest discover -s tests       # runs the tests
+```
+
+## Not done yet
+
+Reading W-2 and 1099 boxes into the review queue, the Income, Deductions, Ledger and
+Summary pages, the Docassemble checklist interview, Hermes, and the panel's admin
+helper for power and service actions.

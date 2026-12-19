@@ -1,0 +1,48 @@
+# Tax Suite containers. Installed by the taxsuite package; do not edit here.
+# Your values (folders, user id, time zone) come from ~/.config/taxsuite/stack.env.
+# Image versions are pinned on purpose: an update only happens when a new
+# taxsuite package is installed, never on a normal start.
+name: taxsuite
+
+services:
+  broker:
+    image: docker.io/valkey/valkey:9.2.2-alpine
+    restart: unless-stopped
+    volumes:
+      - ${TS_DATA}/valkey:/data
+
+  paperless:
+    image: ghcr.io/paperless-ngx/paperless-ngx:3.6.2
+    restart: unless-stopped
+    depends_on:
+      - broker
+    ports:
+      - "${TS_BIND:-0.0.0.0}:8000:8000"
+    volumes:
+      - ${TS_DATA}/paperless/data:/usr/src/paperless/data
+      - ${TS_DATA}/paperless/media:/usr/src/paperless/media
+      - ${TS_DATA}/paperless/export:/usr/src/paperless/export
+      - ${TS_VAULT}/00-Inbox:/usr/src/paperless/consume
+    env_file:
+      - paperless.env
+      - ${TS_CONFIG}/paperless-secrets.env
+    environment:
+      PAPERLESS_REDIS: redis://broker:6379
+      PAPERLESS_DBENGINE: sqlite
+      USERMAP_UID: ${TS_UID}
+      USERMAP_GID: ${TS_GID}
+      PAPERLESS_TIME_ZONE: ${TS_TZ:-America/New_York}
+
+  docassemble:
+    image: docker.io/jhpyle/docassemble:1.10.22
+    profiles: ["docassemble"]
+    restart: unless-stopped
+    stop_grace_period: 1m30s
+    ports:
+      - "${TS_BIND:-0.0.0.0}:8080:80"
+    volumes:
+      - ${TS_DATA}/docassemble:/usr/share/docassemble/backup
+    env_file:
+      - ${TS_CONFIG}/docassemble-secrets.env
+    environment:
+      TIMEZONE: ${TS_TZ:-America/New_York}

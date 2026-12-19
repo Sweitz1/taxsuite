@@ -1,0 +1,84 @@
+"""The containers: Paperless, its broker and (optionally) Docassemble, via docker compose."""
+
+import json
+import shutil
+import subprocess
+import urllib.request
+
+from . import config
+
+PROJECT = "taxsuite"
+
+
+def compose_cmd(*args: str) -> list[str]:
+    return [
+        "docker", "compose",
+        "--project-name", PROJECT,
+        "--env-file", str(config.STACK_ENV),
+        "-f", str(config.COMPOSE_FILE),
+        *args,
+    ]
+
+
+def run(*args: str, capture: bool = False, timeout: int | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(compose_cmd(*args), text=True, capture_output=capture, timeout=timeout)
+
+
+def ensure_data_dirs(settings: dict) -> None:
+    vault = config.vault_path(settings)
+    for sub in ["paperless/data", "paperless/media", "paperless/export", "valkey", "docassemble"]:
+        (config.DATA_DIR / sub).mkdir(parents=True, exist_ok=True)
+    (vault / "00-Inbox").mkdir(parents=True, exist_ok=True)
+
+
+def up() -> int:
+    settings = config.load_settings()
+    config.write_stack_env(settings)
+    ensure_data_dirs(settings)
+    return run("up", "-d", "--remove-orphans").returncode
+
+
+def down() -> int:
+    return run("stop").returncode
+
+
+def pull() -> int:
+    return run("pull").returncode
+
+
+def status() -> list[dict]:
+    """One row per container: name, service, state, health."""
+    if not shutil.which("docker") or not config.STACK_ENV.exists():
+        return []
+    try:
+        proc = run("ps", "--all", "--format", "json", capture=True, timeout=20)
+    except (subprocess.TimeoutExpired, OSError):
+        return []
+    if proc.returncode != 0:
+        return []
+    text = proc.stdout.strip()
+    if not text:
+        return []
+    # Newer compose prints one JSON object per line, older prints a list.
+    items = json.loads(text) if text.startswith("[") else [json.loads(l) for l in text.splitlines() if l.strip()]
+    return [{
+        "service": i.get("Service", ""),
+        "name": i.get("Name", ""),
+        "state": i.get("State", ""),
+        "health": i.get("Health", ""),
+        "status": i.get("Status", ""),
+    } for i in items]
+
+
+def ollama_status(settings: dict | None = None) -> dict:
+    settings = settings or config.load_settings()
+    try:
+        with urllib.request.urlopen(settings["ollama_url"] + "/api/tags", timeout=3) as resp:
+            models = [m["name"] for m in json.load(resp).get("models", [])]
+        return {"running": True, "models": models, "has_model": settings["ollama_model"] in models}
+    except (OSError, ValueError):
+        return {"running": False, "models": [], "has_model": False}
+
+
+def disk_free_gb(path: str) -> float:
+    return round(shutil.disk_usage(path).free / 1e9, 1)
