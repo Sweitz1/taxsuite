@@ -33,9 +33,23 @@ LOGINS_FILE = CONFIG_DIR / "LOGINS.txt"
 PAPERLESS_ADMIN = "owner"
 DOCASSEMBLE_ADMIN = "owner@taxsuite.home"
 
+def system_timezone() -> str:
+    """The Pi's or PC's own time zone, so nothing is hard-wired to one place."""
+    try:
+        link = os.readlink("/etc/localtime")
+        if "zoneinfo/" in link:
+            return link.split("zoneinfo/", 1)[1]
+    except OSError:
+        pass
+    try:
+        return Path("/etc/timezone").read_text().strip() or "UTC"
+    except OSError:
+        return "UTC"
+
+
 DEFAULTS = {
     "vault": str(HOME / "TaxVault"),
-    "timezone": "America/New_York",
+    "timezone": system_timezone(),
     "bind": "0.0.0.0",
     "docassemble": False,
     "ollama_url": "http://127.0.0.1:11434",

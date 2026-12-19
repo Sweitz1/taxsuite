@@ -31,7 +31,7 @@ services:
       PAPERLESS_DBENGINE: sqlite
       USERMAP_UID: ${TS_UID}
       USERMAP_GID: ${TS_GID}
-      PAPERLESS_TIME_ZONE: ${TS_TZ:-America/New_York}
+      PAPERLESS_TIME_ZONE: ${TS_TZ:-UTC}
 
   docassemble:
     image: docker.io/jhpyle/docassemble:1.10.22
@@ -45,4 +45,4 @@ services:
     env_file:
       - ${TS_CONFIG}/docassemble-secrets.env
     environment:
-      TIMEZONE: ${TS_TZ:-America/New_York}
+      TIMEZONE: ${TS_TZ:-UTC}
