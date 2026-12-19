@@ -182,7 +182,7 @@ def save_queue(year: int, items: list[dict]) -> None:
     tmp.replace(path)
 
 
-def add_to_queue(year: int, doc_id: int, title: str, form: str, results: list[dict]) -> int:
+def add_to_queue(year: int, doc_id: int, title: str, form: str, results: list[dict], person: str = "") -> int:
     """Add new readings. A box already in the queue (in any state) is left alone."""
     items = load_queue(year)
     known = {i.get("id") for i in items}
@@ -195,7 +195,7 @@ def add_to_queue(year: int, doc_id: int, title: str, form: str, results: list[di
             "id": item_id, "doc_id": doc_id, "document": title, "form": form,
             "box": r["box"], "field": f"Box {r['box']}: {r['label']}",
             "value": r["value"], "amount": r["amount"], "note": r["note"],
-            "source": "rules", "status": "pending",
+            "source": "rules", "status": "pending", "person": person,
             "added": datetime.datetime.now().isoformat(timespec="seconds"),
         })
         added += 1
@@ -204,7 +204,7 @@ def add_to_queue(year: int, doc_id: int, title: str, form: str, results: list[di
     return added
 
 
-def review(year: int, item_id: str, approve: bool, value: str | None = None) -> str:
+def review(year: int, item_id: str, approve: bool, value: str | None = None, person: str | None = None) -> str:
     """Approve (optionally with a corrected value) or reject one item. Returns a message."""
     items = load_queue(year)
     for it in items:
@@ -212,6 +212,8 @@ def review(year: int, item_id: str, approve: bool, value: str | None = None) -> 
             continue
         if approve and it.get("form") == "AI suggestion":
             return "Approve suggestions with their own Approve button."
+        if person is not None:
+            it["person"] = person.strip()[:40]
         if approve:
             if value is not None and value.strip() != it["value"]:
                 amount = parse_amount(value)
@@ -228,7 +230,7 @@ def review(year: int, item_id: str, approve: bool, value: str | None = None) -> 
     return "That item was already reviewed."
 
 
-def add_by_hand(year: int, category: str, description: str, amount_text: str) -> str:
+def add_by_hand(year: int, category: str, description: str, amount_text: str, person: str = "") -> str:
     """An amount the owner typed in (a receipt, a charity gift). It counts as approved."""
     amount = parse_amount(amount_text)
     if category not in HAND_CATEGORIES:
@@ -241,7 +243,7 @@ def add_by_hand(year: int, category: str, description: str, amount_text: str) ->
         "id": "h" + datetime.datetime.now().strftime("%Y%m%d%H%M%S%f"), "doc_id": None,
         "document": description[:120] or category, "form": BY_HAND, "box": category,
         "field": category, "value": f"{amount:,.2f}", "amount": amount, "note": "",
-        "source": "you", "status": "approved", "added": now, "reviewed": now,
+        "source": "you", "status": "approved", "added": now, "reviewed": now, "person": person.strip()[:40],
     })
     save_queue(year, items)
     return "Added."
@@ -257,13 +259,15 @@ def remove_by_hand(year: int, item_id: str) -> str:
     return "Nothing to remove."
 
 
-def income_summary(year: int, kind: str = "income") -> list[dict]:
+def income_summary(year: int, kind: str = "income", person: str = "") -> list[dict]:
     """Approved amounts added up per form and box, with the documents behind each."""
     groups: dict[tuple, dict] = {}
     for it in load_queue(year):
         if it.get("status") != "approved" or not isinstance(it.get("amount"), (int, float)):
             continue
         if kind_of(it) != kind:
+            continue
+        if person and it.get("person", "") != person:
             continue
         key = (it.get("form", ""), it.get("box", ""))
         g = groups.setdefault(key, {"form": key[0], "box": key[1],
@@ -295,5 +299,6 @@ def read_from_paperless() -> dict:
             result["no_numbers"].append(doc["title"])
             continue
         vault.init_year(doc["year"])
-        result["added"] += add_to_queue(doc["year"], doc["id"], doc["title"], doc["type"], found)
+        result["added"] += add_to_queue(doc["year"], doc["id"], doc["title"], doc["type"], found,
+                                        doc.get("person", ""))
     return result

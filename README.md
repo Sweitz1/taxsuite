@@ -13,7 +13,7 @@ This repository holds code only. Never add tax documents, logins or backups to i
 
 | Package | What it does |
 |---|---|
-| `taxsuite-stack` | Pulls in Docker, Docker Compose, Tesseract OCR, LibreOffice Calc and Writer, GnuPG, jq, curl, Python. Recommends GnuCash, Document Scanner, KeePassXC, ufw. Installs no files itself. |
+| `taxsuite-stack` | Pulls in Docker, Docker Compose, Tesseract OCR, LibreOffice Calc and Writer, GnuPG, OpenSSL, jq, curl, Python. Recommends GnuCash, Document Scanner, KeePassXC, ufw. Installs no files itself. |
 | `taxsuite` | The `taxsuite` command, the Control Panel service, the container setup and a menu icon. |
 
 Pinned container versions (they change only when you install a newer `taxsuite` package):
@@ -46,7 +46,7 @@ It asks for your password (nothing shows while you type) and ends back at the pr
 with no red `E:` lines.
 
 **2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_0.9.0_all.deb` and `taxsuite_0.9.0_all.deb`.
+`taxsuite-stack_1.0.0_all.deb` and `taxsuite_1.0.0_all.deb`.
 
 **3. Go to the Downloads folder.**
 
@@ -58,7 +58,7 @@ cd ~/Downloads
 a few minutes.
 
 ```
-sudo apt install ./taxsuite-stack_0.9.0_all.deb ./taxsuite_0.9.0_all.deb
+sudo apt install ./taxsuite-stack_1.0.0_all.deb ./taxsuite_1.0.0_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -198,6 +198,24 @@ Nothing is used before you approve it.
 - A hobby farm is taxed differently from a farm run as a business. Ask whoever prepares the
   return which one applies; the suite only keeps the records.
 
+## Protection, family and record keeping
+
+- **Nightly backups** at 2:30 AM (turned on by `taxsuite setup`). The newest 7 automatic backups
+  are kept; backups you make yourself are never removed. Home warns if one fails or none ran.
+- **Renewals**: CDL, DOT medical card, UCR, IRP cab card, IFTA license, permits, insurance and
+  registrations, with reminders on Home 30 days before each date.
+- **HTTPS**: `taxsuite https-setup` makes a certificate on the Pi and the panel moves to
+  `https://`. Browsers warn once; check the fingerprint it prints, then accept.
+  `taxsuite https-setup --off` goes back.
+- **Family members**: add names in Settings, press Set up Paperless document types, then tag
+  documents "Person - Name" in Paperless. Their amounts are marked with that person, and
+  Income and Deductions can show one person at a time.
+- **Farm**: a log of livestock and crops (born, bought, harvested, sold, died, used) with
+  year-end counts and sales, and a yearly hobby-or-business record (hours, income, expenses,
+  how the farm is run).
+- **Keep or shred**: for each tax year, when its papers may usually be shredded. Nothing is
+  ever deleted by the suite.
+
 ## Optional extras
 
 - **1099-B**: brokerage totals (proceeds, cost basis, wash sales) are read like the other forms.
@@ -228,6 +246,7 @@ Nothing is used before you approve it.
 | `taxsuite backup-usb [drive]` | Makes a backup and an encrypted copy on a USB drive |
 | `taxsuite hermes-setup` | Installs Hermes and points it at the local AI |
 | `taxsuite docassemble-install` | Puts the checklist interview into Docassemble |
+| `taxsuite https-setup [--off]` | Turns HTTPS for the panel on or off |
 | `taxsuite reset-panel-password` | Makes a new Control Panel password |
 
 ## Building the packages

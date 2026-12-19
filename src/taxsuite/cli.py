@@ -9,7 +9,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from . import __version__, backup, config, docassemble, ifta, extract, hermes, paperless, stack, summary, vault
+from . import __version__, backup, tls, config, docassemble, ifta, extract, hermes, paperless, stack, summary, vault
 
 
 def say(text: str = "") -> None:
@@ -78,6 +78,9 @@ def cmd_setup(args) -> int:
     if subprocess.run(["sudo", "systemctl", "enable", "--now", unit]).returncode != 0:
         say(f"Could not start {unit}.")
         return 1
+    timer = f"taxsuite-backup@{user}.timer"
+    if subprocess.run(["sudo", "systemctl", "enable", "--now", timer]).returncode == 0:
+        say("Nightly backups at 2:30 AM are on (the newest 7 are kept).")
     desktop = Path.home() / "Desktop"
     if desktop.is_dir() and not (desktop / "taxsuite.desktop").exists():
         shutil.copy("/usr/share/applications/taxsuite.desktop", desktop / "taxsuite.desktop")
@@ -218,7 +221,35 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("backup", help="make a backup file")
     p.add_argument("dest", nargs="?", help="folder to write it to (default ~/TaxSuite-Backups)")
-    p.set_defaults(func=lambda a: say(str(backup.create(a.dest))) or 0)
+    p.add_argument("--auto", action="store_true", help="the nightly backup (keeps the newest 7 automatic ones)")
+
+    def do_backup(a):
+        if a.auto:
+            status = backup.auto_backup()
+            say(str(status))
+            return 0 if status["ok"] else 1
+        say(str(backup.create(a.dest)))
+        return 0
+    p.set_defaults(func=do_backup)
+
+    def https(a):
+        user = getpass.getuser()
+        if a.off:
+            tls.disable()
+            say("HTTPS is off. Restarting the panel...")
+        else:
+            if not shutil.which("openssl"):
+                say("openssl is not installed.")
+                return 1
+            fp = tls.create()
+            say("Made a certificate for this computer. When the browser warns, check that it shows this")
+            say("SHA-256 fingerprint, then accept it once:")
+            say("  " + fp)
+            say(f"The panel is now at https://localhost:{config.load_settings()['panel_port']}  (note the s)")
+        return subprocess.run(["sudo", "systemctl", "restart", f"taxsuite-panel@{user}.service"]).returncode
+    p = sub.add_parser("https-setup", help="turn on HTTPS for the panel on the home network")
+    p.add_argument("--off", action="store_true", help="go back to plain HTTP")
+    p.set_defaults(func=https)
 
     def usb(a):
         drives = backup.usb_drives()

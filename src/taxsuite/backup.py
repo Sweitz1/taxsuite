@@ -20,12 +20,17 @@ def paperless_export() -> bool:
     return proc.returncode == 0
 
 
-def create(dest_dir: str | None = None, include_paperless: bool = True) -> dict:
+AUTO_PREFIX = "taxsuite-auto_"
+KEEP_AUTO = 7
+STATUS = config.DATA_DIR / "last-auto-backup.json"
+
+
+def create(dest_dir: str | None = None, include_paperless: bool = True, auto: bool = False) -> dict:
     settings = config.load_settings()
     dest = Path(dest_dir or settings["backup_dir"]).expanduser()
     dest.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M")
-    target = dest / f"taxsuite-backup_{stamp}.tar.gz"
+    target = dest / f"{AUTO_PREFIX if auto else 'taxsuite-backup_'}{stamp}.tar.gz"
 
     exported = paperless_export() if include_paperless else False
     sources = [
@@ -53,9 +58,37 @@ def list_backups() -> list[dict]:
     dest = Path(config.load_settings()["backup_dir"]).expanduser()
     if not dest.exists():
         return []
+    files = list(dest.glob("taxsuite-backup_*.tar.gz")) + list(dest.glob(AUTO_PREFIX + "*.tar.gz"))
     return [{"name": p.name, "size_mb": round(p.stat().st_size / 1e6, 1),
              "when": datetime.datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M")}
-            for p in sorted(dest.glob("taxsuite-backup_*.tar.gz"), reverse=True)]
+            for p in sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)]
+
+
+def auto_backup() -> dict:
+    """The nightly backup. Keeps the newest automatic backups only; backups you make yourself are never removed."""
+    import json
+    now = datetime.datetime.now().isoformat(timespec="seconds")
+    try:
+        made = create(auto=True)
+        dest = Path(made["file"]).parent
+        autos = sorted(dest.glob(AUTO_PREFIX + "*.tar.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in autos[KEEP_AUTO:]:
+            old.unlink()
+            old.with_name(old.name + ".sha256").unlink(missing_ok=True)
+        status = {"ok": True, "when": now, "file": made["file"], "paperless_export": made["paperless_export"]}
+    except Exception as exc:  # reported on the Home page
+        status = {"ok": False, "when": now, "error": str(exc)}
+    STATUS.parent.mkdir(parents=True, exist_ok=True)
+    STATUS.write_text(json.dumps(status) + "\n")
+    return status
+
+
+def auto_status() -> dict | None:
+    import json
+    try:
+        return json.loads(STATUS.read_text())
+    except (OSError, ValueError):
+        return None
 
 
 def usb_drives() -> list[str]:

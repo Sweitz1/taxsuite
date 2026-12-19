@@ -66,7 +66,7 @@ def wait_ready(seconds: int = 600, on_wait=None) -> bool:
 
 def bootstrap() -> dict:
     """Create the TaxVault document types and the Tax Year field. Leaves existing ones alone."""
-    created = {"document_types": [], "custom_fields": []}
+    created = {"document_types": [], "custom_fields": [], "tags": []}
     existing = {d["name"] for d in _all("/api/document_types/")}
     for name in vault.DOCUMENT_TYPES:
         if name not in existing:
@@ -77,6 +77,13 @@ def bootstrap() -> dict:
     if vault.TAX_YEAR_FIELD not in fields:
         _request("POST", "/api/custom_fields/", {"name": vault.TAX_YEAR_FIELD, "data_type": "integer"})
         created["custom_fields"].append(vault.TAX_YEAR_FIELD)
+    from . import family
+    tags = {t["name"] for t in _all("/api/tags/")}
+    for person in family.people():
+        name = family.TAG_PREFIX + person
+        if name not in tags:
+            _request("POST", "/api/tags/", {"name": name, "matching_algorithm": 0})
+            created["tags"].append(name)
     return created
 
 
@@ -101,8 +108,10 @@ def documents_with_text(type_names: list[str]) -> list[dict]:
     fields = {f["name"]: f["id"] for f in _all("/api/custom_fields/")}
     year_field = fields.get(vault.TAX_YEAR_FIELD)
     names = {v: k for k, v in types.items()}
+    from . import family
+    tag_names = {t["id"]: t["name"] for t in _all("/api/tags/")}
     docs = _all("/api/documents/?document_type__id__in=" + ",".join(ids)
-                + "&fields=id,title,content,created,document_type,custom_fields")
+                + "&fields=id,title,content,created,document_type,custom_fields,tags")
     out = []
     for d in docs:
         year = None
@@ -111,7 +120,9 @@ def documents_with_text(type_names: list[str]) -> list[dict]:
                 year = int(cf["value"])
         if year is None and (d.get("created") or "")[:4].isdigit():
             year = int(d["created"][:4])
-        out.append({"id": d["id"], "title": d.get("title", ""), "content": d.get("content") or "",
+        person = next((tag_names[t][len(family.TAG_PREFIX):] for t in d.get("tags") or []
+                       if tag_names.get(t, "").startswith(family.TAG_PREFIX)), "")
+        out.append({"id": d["id"], "title": d.get("title", ""), "content": d.get("content") or "", "person": person,
                     "type": names.get(d.get("document_type"), ""), "year": year,
                     "has_tax_year": year_field is not None and any(
                         cf.get("field") == year_field and cf.get("value") for cf in d.get("custom_fields") or [])})

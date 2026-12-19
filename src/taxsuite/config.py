@@ -56,6 +56,7 @@ DEFAULTS = {
     "ollama_model": "llama3.2:1b",
     "backup_dir": str(HOME / "TaxSuite-Backups"),
     "panel_port": 8800,
+    "people": [],  # family members whose documents are kept here, e.g. ["Albert", "Mary"]
 }
 
 

@@ -18,7 +18,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, ai, backup, config, docassemble, extract, hermes, insights, ifta, interview, perdiem, records, ledger, paperless, stack, summary, vault
+from . import __version__, ai, backup, config, docassemble, extract, family, hermes, insights, ifta, interview, perdiem, records, tls, ledger, paperless, stack, summary, vault
 
 SESSION_HOURS = 12
 MAX_UPLOAD = 60 * 1024 * 1024
@@ -27,8 +27,11 @@ FAILED: dict[str, list[float]] = {}
 JOBS: dict[str, dict] = {}
 LOCK = threading.Lock()
 
-NAV = [("/", "Home"), ("/documents", "Documents"), ("/checklist", "Checklist"),
-       ("/review", "Review queue"), ("/income", "Income"), ("/deductions", "Deductions"), ("/ledger", "Ledger"), ("/mileage", "Travel"), ("/ifta", "IFTA / IRP"), ("/trucks", "Form 2290"), ("/equipment", "Equipment"), ("/summary", "Summary"), ("/backups", "Backups"), ("/settings", "Settings")]
+NAV = [("/", "Home"), ("/documents", "Documents"), ("/checklist", "Checklist"), ("/review", "Review queue"),
+       ("/income", "Income"), ("/deductions", "Deductions"), ("/ledger", "Ledger"), ("/summary", "Summary")]
+NAV2 = [("/mileage", "Travel"), ("/ifta", "IFTA / IRP"), ("/trucks", "Form 2290"), ("/equipment", "Equipment"),
+        ("/farm", "Farm"), ("/renewals", "Renewals"), ("/keep", "Keep or shred"), ("/backups", "Backups"),
+        ("/settings", "Settings")]
 
 CSS = """
 :root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--mute:#5b6476;--line:#dfe3ea;--accent:#1f5fbf;
@@ -76,6 +79,7 @@ def run_job(name: str, func, *args) -> None:
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "TaxSuite/" + __version__
+    secure_cookie = False
 
     # ---------- plumbing ----------
     def log_message(self, fmt, *args):  # keep systemd logs short, never log form bodies
@@ -126,6 +130,8 @@ class Handler(BaseHTTPRequestHandler):
         year = self.year()
         nav = "".join(f'<a href="{href}?year={year}" class="{"on" if href == path else ""}">{label}</a>'
                       for href, label in NAV)
+        nav2 = "".join(f'<a href="{href}?year={year}" class="{"on" if href == path else ""}">{label}</a>'
+                       for href, label in NAV2)
         years = sorted(set(vault.years()) | {year, vault.current_tax_year()}, reverse=True)
         picker = (f'<form method="get" action="{esc(path)}" class="inline"><select name="year">'
                   + "".join(f'<option {"selected" if y == year else ""}>{y}</option>' for y in years)
@@ -136,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} · Tax Suite</title>
 <style>{CSS}</style></head><body><header><b>Tax Suite</b><nav>{nav}</nav>{picker}
 <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{sess['csrf']}">
-<button class="plain">Sign out</button></form></header><main>{flash_html}<h1>{esc(title)} · {year}</h1>{body}
+<button class="plain">Sign out</button></form><nav style="width:100%;font-size:.92rem">{nav2}</nav></header><main>{flash_html}<h1>{esc(title)} · {year}</h1>{body}
 <p class="mute">Tax Suite {__version__}. The AI only sorts and reads documents; every number waits for your approval.</p>
 </main></body></html>""")
 
@@ -170,7 +176,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect("/login")
         routes = {"/": self.home, "/documents": self.documents, "/checklist": self.checklist, "/interview": self.interview,
                   "/review": self.review, "/income": self.income, "/deductions": self.deductions,
-                  "/ledger": self.ledger, "/mileage": self.mileage, "/ifta": self.ifta_page, "/trucks": self.trucks_page,
+                  "/ledger": self.ledger, "/mileage": self.mileage, "/ifta": self.ifta_page, "/trucks": self.trucks_page, "/farm": self.farm_page, "/renewals": self.renewals_page,
+                  "/keep": self.keep_page,
                   "/equipment": self.equipment_page, "/capture": self.capture_page, "/summary": self.summary, "/summary.pdf": self.summary_pdf, "/backups": self.backups, "/settings": self.settings}
         if path in routes:
             return routes[path](sess)
@@ -194,7 +201,8 @@ class Handler(BaseHTTPRequestHandler):
                    "/backup": self.act_backup, "/settings": self.act_settings,
                    "/paperless-setup": self.act_paperless_setup, "/read-numbers": self.act_read,
                    "/by-hand": self.act_by_hand, "/interview": self.act_interview,
-                   "/ai-suggest": self.act_ai_suggest, "/admin": self.act_admin, "/da-install": self.act_da_install, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/perdiem": self.act_perdiem, "/ifta": self.act_ifta, "/trucks": self.act_trucks,
+                   "/ai-suggest": self.act_ai_suggest, "/admin": self.act_admin, "/da-install": self.act_da_install, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/perdiem": self.act_perdiem, "/ifta": self.act_ifta, "/trucks": self.act_trucks, "/farm": self.act_farm, "/renewals": self.act_renewals,
+                   "/people": self.act_people, "/https": self.act_https,
                    "/equipment": self.act_equipment, "/estimated": self.act_estimated, "/capture": self.act_capture, "/ledger": self.act_ledger, "/summary": self.act_summary}
         if path in actions:
             return actions[path](form, sess)
@@ -224,7 +232,8 @@ on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></
         sid = secrets.token_urlsafe(32)
         SESSIONS[sid] = {"expires": time.time() + SESSION_HOURS * 3600, "csrf": secrets.token_urlsafe(24)}
         self.send_response(303)
-        self.send_header("Set-Cookie", f"ts_session={sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_HOURS * 3600}")
+        self.send_header("Set-Cookie", f"ts_session={sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_HOURS * 3600}"
+                         + ("; Secure" if self.secure_cookie else ""))
         self.send_header("Location", "/")
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -284,7 +293,7 @@ on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></
         year = self.year()
         counts = vault.summary(year) if (config.vault_path() / str(year)).exists() else []
         total = sum(r["count"] for r in counts)
-        notes = records.reminders() + insights.missing_documents(year)
+        notes = self.backup_warning() + family.renewal_reminders() + records.reminders() + insights.missing_documents(year)
         season = insights.season_reminder()
         alerts = ""
         if season or notes:
@@ -305,6 +314,37 @@ on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></
 <div class="card"><h2>Review queue</h2><p>{len([i for i in self.queue(year) if i.get("status") == "pending"])} numbers waiting</p>
 <p><a href="/review?year={year}">Review them</a></p></div></div>"""
         self.page("Home", body, sess)
+
+    def backup_warning(self) -> list[str]:
+        st = backup.auto_status()
+        if st is None:
+            return ["No nightly backup has run yet. Run  taxsuite setup  once more to turn them on."]
+        if not st.get("ok"):
+            return [f"The nightly backup on {st['when'][:10]} failed: {st.get('error', '')}"]
+        when = datetime.datetime.fromisoformat(st["when"])
+        if datetime.datetime.now() - when > datetime.timedelta(days=2):
+            return [f"The last nightly backup was on {st['when'][:10]}. Is the Pi turned off at night?"]
+        return []
+
+    def person_select(self, name: str = "person", current: str = "", blank: str = "Whose?") -> str:
+        names = family.people()
+        if not names:
+            return ""
+        opts = f'<option value="">{esc(blank)}</option>' + "".join(
+            f'<option {"selected" if n == current else ""}>{esc(n)}</option>' for n in names)
+        return f'<select name="{name}">{opts}</select>'
+
+    def person_filter(self, path: str, year: int) -> tuple[str, str]:
+        names = family.people()
+        current = self.query().get("person", "")
+        if current not in names:
+            current = ""
+        if not names:
+            return "", ""
+        links = " ".join(
+            f'<a href="{path}?year={year}{"&person=" + urllib.parse.quote(n) if n else ""}" '
+            f'class="{"btn" if n == current else ""}">{esc(n or "Everyone")}</a>' for n in ["", *names])
+        return current, f"<p>Show: {links}</p>"
 
     def checklist_progress(self, year: int) -> str:
         path = config.vault_path() / str(year) / "08-Workpapers" / "checklist.json"
@@ -397,6 +437,7 @@ checklist. Nothing is removed from the checklist if you change an answer later.<
                      f'<form method="post" action="/review?year={year}" class="inline">{self.csrf(sess)}'
                      f'<input type="hidden" name="id" value="{esc(i["id"])}">'
                      f'<input name="value" value="{esc(i.get("value", ""))}" size="11" inputmode="decimal"> '
+                     f'{self.person_select(current=i.get("person", ""))} '
                      f'<button name="do" value="approve">Approve</button> '
                      f'<button name="do" value="reject" class="plain">Reject</button></form></td></tr>')
         done = len(items) - len(pending)
@@ -471,12 +512,14 @@ by itself.</p><p>{self.button(sess, "/ai-suggest", "Ask the local AI about new d
     def deductions(self, sess):
         year = self.year()
         options = "".join(f"<option>{esc(c)}</option>" for c in extract.HAND_CATEGORIES)
-        body = f"""<div class="card">{self.pending_note(year)}{self.totals_table(sess, extract.income_summary(year, "deduction"))}
+        person, filter_html = self.person_filter("/deductions", year)
+        body = f"""<div class="card">{filter_html}{self.pending_note(year)}{self.totals_table(sess, extract.income_summary(year, "deduction", person))}
 <p class="mute">1098 and 1098-T amounts come from the review queue. Add receipts and gifts below.</p></div>
 {self.compare_table(year, "deduction")}
 <div class="card"><h2>Add an amount by hand</h2><form method="post" action="/by-hand?year={year}">{self.csrf(sess)}
 <p><select name="category">{options}</select> <input name="description" placeholder="What it was, e.g. Red Cross gift"
-size="28"> <input name="amount" placeholder="0.00" size="10" inputmode="decimal"> <button>Add</button></p></form>
+size="28"> <input name="amount" placeholder="0.00" size="10" inputmode="decimal"> {self.person_select()}
+<button>Add</button></p></form>
 <p class="mute">Keep the receipt in TaxVault under 03-Receipts or 02-Deductions.</p></div>"""
         self.page("Deductions", body, sess)
 
@@ -527,7 +570,8 @@ to CSV</b>, pick all accounts and the dates of {year}, then add the file here.</
 
     def income(self, sess):
         year = self.year()
-        groups = extract.income_summary(year, "income")
+        person, filter_html = self.person_filter("/income", year)
+        groups = extract.income_summary(year, "income", person)
         rows = ""
         for g in groups:
             docs = "".join(f"<li>{esc(d['document'])}: {esc(d['value'])}</li>" for d in g["documents"])
@@ -536,7 +580,7 @@ to CSV</b>, pick all accounts and the dates of {year}, then add the file here.</
         pending = sum(1 for i in self.queue(year) if i.get("status") == "pending")
         wait = (f'<p class="warn">{pending} amounts still wait in the <a href="/review?year={year}">review queue</a>'
                 " and are not counted here.</p>") if pending else ""
-        body = f"""<div class="card">{wait}<table><tr><th>Form</th><th>Box</th><th style="text-align:right">
+        body = f"""<div class="card">{filter_html}{wait}<table><tr><th>Form</th><th>Box</th><th style="text-align:right">
 Total</th></tr>{rows or "<tr><td colspan=3 class='mute'>No approved amounts yet.</td></tr>"}</table>
 <p class="mute">Totals of the amounts you approved, added up across documents. This is a worksheet for
 entering your return, not a tax calculation.</p></div>{self.compare_table(year, "income")}
@@ -655,6 +699,89 @@ From <input type="date" name="irp_start" value="{irp_start}"> to <input type="da
                 f"<b>{e['amount']:,.2f}</b> for meals and incidentals.{unknown}</p><p class='warn'>Check the rate every year: "
                 f"it was last checked on {e['checked']}. Drivers under DOT hours-of-service rules may deduct 80% of it "
                 "if they are self-employed; ask whoever prepares the return.</p>")
+
+    def renewals_page(self, sess):
+        rows = ""
+        for r in family.renewals():
+            cls = {"expired": "bad", "soon": "warn"}.get(r["state"], "")
+            when = (f"expired {-r['days']} days ago" if r["days"] < 0 else f"in {r['days']} days")
+            rows += (f"<tr><td>{esc(r['kind'])}<br><span class=mute>{esc(r['name'])}</span></td><td>{esc(r['person'])}</td>"
+                     f"<td class='{cls}'>{esc(r['expires'])}<br>{when}</td><td>"
+                     f'<form method="post" action="/renewals?year={self.year()}" class="inline">{self.csrf(sess)}'
+                     f'<input type="hidden" name="do" value="renew"><input type="hidden" name="id" value="{esc(r["id"])}">'
+                     '<input type="date" name="expires" required> <button class="plain">Renewed</button></form> '
+                     + self.button(sess, "/renewals", "Remove", {"do": "remove", "id": r["id"]}, plain=True)
+                     + f"</td><td class=mute>{esc(r['note'])}</td></tr>")
+        kinds = "".join(f"<option>{esc(k)}</option>" for k in family.RENEWAL_KINDS)
+        body = f"""<div class="card"><h2>Add something that expires</h2>
+<form method="post" action="/renewals?year={self.year()}">{self.csrf(sess)}<input type="hidden" name="do" value="add">
+<p><select name="kind">{kinds}</select> <input name="name" placeholder="Which one, e.g. Truck 1 or policy number"
+size="24"> {self.person_select(blank="Who (if a person)")} Expires <input type="date" name="expires">
+<input name="note" placeholder="Note" size="16"> <button>Save</button></p></form>
+<p class="mute">Home shows a reminder 30 days before each date.</p></div>
+<div class="card"><table><tr><th>What</th><th>Who</th><th>Expires</th><th></th><th>Note</th></tr>
+{rows or "<tr><td colspan=5 class=mute>Nothing yet.</td></tr>"}</table></div>"""
+        self.page("Renewals", body, sess)
+
+    def farm_page(self, sess):
+        year = self.year()
+        inv = family.farm_inventory(year)
+        inv_rows = "".join(
+            f"<tr><td>{esc(i['kind'])}</td><td>{esc(i['item'])}</td><td style='text-align:right'>{i['count']:g} {esc(i['unit'])}</td>"
+            f"<td style='text-align:right'>{i['sold']:g}</td><td style='text-align:right'>{i['sales']:,.2f}</td>"
+            f"<td style='text-align:right'>{i['bought']:,.2f}</td></tr>" for i in inv)
+        log_rows = "".join(
+            f"<tr><td>{esc(r['date'])}</td><td>{esc(r['item'])}</td><td>{esc(r['change'])}</td>"
+            f"<td>{esc(r['quantity'])} {esc(r['unit'])}</td><td>{esc(r['amount'])}</td><td>{esc(r['note'])}</td><td>"
+            + self.button(sess, "/farm", "Remove", {"do": "remove", "id": r["id"]}, plain=True) + "</td></tr>"
+            for r in reversed(family.farm_entries(year)[-40:]))
+        changes = "".join(f"<option>{c}</option>" for c in family.FARM_CHANGES)
+        units = "".join(f"<option>{u}</option>" for u in family.FARM_UNITS)
+        rec = family.hobby_record().get(str(year), {})
+
+        def box(key, label):
+            return f'<label><input type="checkbox" name="{key}" {"checked" if rec.get(key) else ""}> {label}</label><br>'
+        pyears = family.profit_years(year)
+        today = datetime.date.today().isoformat() if datetime.date.today().year == year else f"{year}-01-01"
+        body = f"""<div class="card"><h2>Add to the farm log</h2><form method="post" action="/farm?year={year}">{self.csrf(sess)}
+<input type="hidden" name="do" value="add"><p><input type="date" name="date" value="{today}">
+<select name="kind"><option>Livestock</option><option>Crop</option></select>
+<input name="item" placeholder="e.g. Angus cattle, Corn, Eggs" size="20"> <select name="change">{changes}</select>
+<input name="quantity" placeholder="How many" size="7" inputmode="decimal"> <select name="unit">{units}</select>
+<input name="amount" placeholder="Price (if sold or bought)" size="16" inputmode="decimal">
+<input name="note" placeholder="Note" size="12"> <button>Add</button></p></form></div>
+<div class="card"><h2>{year} totals</h2><table><tr><th>Kind</th><th>Item</th><th style="text-align:right">On hand</th>
+<th style="text-align:right">Sold</th><th style="text-align:right">Sales</th><th style="text-align:right">Bought for</th></tr>
+{inv_rows or "<tr><td colspan=6 class=mute>Nothing logged.</td></tr>"}</table>
+<p class="mute">On hand counts only this year's log. Start each year with a Count correction for each herd or bin.</p></div>
+<div class="card"><h2>Hobby or business record for {year}</h2><form method="post" action="/farm?year={year}">{self.csrf(sess)}
+<input type="hidden" name="do" value="hobby"><p>Hours worked <input name="hours" value="{esc(rec.get('hours', ''))}" size="6">
+Farm income <input name="income" value="{esc(rec.get('income', ''))}" size="9"> Farm expenses
+<input name="expenses" value="{esc(rec.get('expenses', ''))}" size="9"></p><p>{box("separate_account", "Separate bank account for the farm")}
+{box("business_plan", "Written plan to make a profit")}{box("records_kept", "Complete records kept, like a business")}
+{box("advice_sought", "Got advice from experts (extension office, vet, accountant)")}</p>
+<p><input name="note" value="{esc(rec.get('note', ''))}" placeholder="What changed this year to improve profit" size="50"></p>
+<p><button>Save</button></p></form>
+<p>Profit in {len(pyears["profit"])} of the {len(pyears["years"])} recorded years out of the last five.</p>
+<p class="mute">The IRS looks at how the farm is run, not just profit. Making a profit in 3 of 5 years is one of the
+things it considers. Whether this farm is a hobby or a business is a question for whoever prepares the return.</p></div>
+<div class="card"><h2>Log</h2><table><tr><th>Date</th><th>Item</th><th>What</th><th>How many</th><th>Price</th><th>Note</th><th></th></tr>
+{log_rows or "<tr><td colspan=7 class=mute>Nothing yet.</td></tr>"}</table></div>"""
+        self.page("Farm", body, sess)
+
+    def keep_page(self, sess):
+        rows = "".join(
+            f"<tr><td>{r['year']}</td><td>{esc(r['filed'] or 'not in 06-Filed-Return yet')}</td>"
+            f"<td class='{'ok' if r['past_three'] else 'mute'}'>{r['three']}</td>"
+            f"<td class='{'ok' if r['past_seven'] else 'mute'}'>{r['seven']}</td></tr>" for r in family.retention())
+        body = f"""<div class="card"><p>When a year's papers may usually be shredded. The suite never deletes anything;
+this is only a guide.</p><table><tr><th>Tax year</th><th>Return filed</th><th>Usually OK after</th>
+<th>Safest after</th></tr>{rows or "<tr><td colspan=4 class=mute>No years yet.</td></tr>"}</table>
+<ul class="mute"><li>Usually 3 years after filing; 6 years if income was left off by more than 25%; 7 years for a
+bad debt or worthless securities.</li><li>Keep filed returns themselves for good.</li><li>Keep records for trucks,
+equipment, land and buildings until 3 years after you sell them.</li><li>Keep payroll records for farm help at least
+4 years.</li></ul></div>"""
+        self.page("Keep or shred", body, sess)
 
     def trucks_page(self, sess):
         rows = ""
@@ -775,7 +902,13 @@ federal return. Saved in <code>{esc(perdiem.log_path(year))}</code>.</p>
         settings = config.load_settings()
         rows = "".join(f"<tr><td>{esc(b['name'])}</td><td>{b['size_mb']} MB</td><td>{esc(b['when'])}</td></tr>"
                        for b in backup.list_backups()) or "<tr><td colspan=3 class='mute'>No backups yet</td></tr>"
-        body = f"""<div class="card"><p>A backup holds TaxVault, the suite's settings and logins, and a full
+        st = backup.auto_status()
+        nightly = ("<p class='warn'>Nightly backups have not run yet.</p>" if st is None else
+                   f"<p class='{'ok' if st.get('ok') else 'bad'}'>Last nightly backup: {esc(st['when'])}"
+                   f"{'' if st.get('ok') else ' failed: ' + esc(st.get('error', ''))}</p>")
+        body = f"""<div class="card">{nightly}<p class="mute">Nightly backups run at 2:30 AM and keep the newest
+{backup.KEEP_AUTO}. Backups you make with the button are never removed.</p></div>
+<div class="card"><p>A backup holds TaxVault, the suite's settings and logins, and a full
 Paperless export, in one file in <code>{esc(settings["backup_dir"])}</code>. Copy that file to a USB drive.</p>
 <p>{self.button(sess, "/backup", "Make a backup now")}</p>{self.job_note("backup")}
 <table><tr><th>File</th><th>Size</th><th>Made</th></tr>{rows}</table></div>
@@ -794,6 +927,13 @@ passphrase in KeePassXC. Drives found now: {esc(", ".join(backup.usb_drives()) o
 <p><label>Backup folder<br><input name="backup_dir" value="{esc(s["backup_dir"])}" style="width:100%"></label></p>
 <p><button>Save</button> <span class="mute">Docassemble and time zone changes apply the next time you press
 Start everything.</span></p></form></div>
+<div class="card"><h2>Family members</h2><form method="post" action="/people?year={self.year()}">{self.csrf(sess)}
+<p><input name="people" value="{esc(", ".join(family.people()))}" placeholder="Names, separated by commas" size="40">
+<button>Save</button></p></form><p class="mute">Each name gets a Paperless tag ("Person - Name") after you press
+Set up Paperless document types below. Tag a document with it and its amounts are marked as that person's.</p></div>
+<div class="card"><h2>Secure connection (HTTPS)</h2><p>{"HTTPS is on." if tls.enabled() else "HTTPS is off."}
+To turn it {"off, run <code>taxsuite https-setup --off</code>" if tls.enabled() else "on, run <code>taxsuite https-setup</code>"}
+in the Terminal. With it on, logins and phone photos travel encrypted on your Wi-Fi.</p></div>
 <div class="card"><h2>Paperless setup</h2><p>Creates the tax document types (W-2, 1099-INT, Receipt - Medical
 and so on) and the Tax Year field. Safe to run again.</p>
 {self.button(sess, "/paperless-setup", "Set up Paperless document types")}{self.job_note("paperless")}</div>
@@ -866,7 +1006,8 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
     def act_review(self, form, sess):
         year = self.year()
         with LOCK:
-            msg = extract.review(year, form.get("id", ""), form.get("do") == "approve", form.get("value"))
+            msg = extract.review(year, form.get("id", ""), form.get("do") == "approve", form.get("value"),
+                                 form.get("person") if "person" in form else None)
         self.redirect(f"/review?year={year}", msg)
 
     def act_read(self, form, sess):
@@ -888,7 +1029,7 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
                 msg = extract.remove_by_hand(year, form.get("id", ""))
             else:
                 msg = extract.add_by_hand(year, form.get("category", ""), form.get("description", "").strip(),
-                                          form.get("amount", ""))
+                                          form.get("amount", ""), form.get("person", ""))
         self.redirect(f"/deductions?year={year}", msg)
 
     def act_mileage(self, form, sess):
@@ -978,6 +1119,44 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
             else:
                 msg = "Unknown action."
         self.redirect(f"/ifta?year={year}", msg)
+
+    def act_renewals(self, form, sess):
+        do = form.get("do")
+        with LOCK:
+            if do == "add":
+                msg = family.add_renewal(form.get("kind", ""), form.get("name", ""), form.get("person", ""),
+                                         form.get("expires", ""), form.get("note", ""))
+            elif do == "renew":
+                msg = family.renew(form.get("id", ""), form.get("expires", ""))
+            elif do == "remove":
+                msg = family.remove_renewal(form.get("id", ""))
+            else:
+                msg = "Unknown action."
+        self.redirect(f"/renewals?year={self.year()}", msg)
+
+    def act_farm(self, form, sess):
+        year = self.year()
+        do = form.get("do")
+        with LOCK:
+            if do == "add":
+                msg = family.add_farm(form.get("date", ""), form.get("kind", ""), form.get("item", ""),
+                                      form.get("change", ""), form.get("quantity", ""), form.get("unit", ""),
+                                      form.get("amount", ""), form.get("note", ""))
+            elif do == "remove":
+                msg = family.remove_farm(year, form.get("id", ""))
+            elif do == "hobby":
+                msg = family.save_hobby_year(year, form)
+            else:
+                msg = "Unknown action."
+        self.redirect(f"/farm?year={year}", msg)
+
+    def act_people(self, form, sess):
+        names = family.set_people(form.get("people", ""))
+        self.redirect(f"/settings?year={self.year()}", "Saved: " + (", ".join(names) or "no names") +
+                      ". Press Set up Paperless document types to make their tags.")
+
+    def act_https(self, form, sess):
+        self.redirect(f"/settings?year={self.year()}", "Use  taxsuite https-setup  in the Terminal.")
 
     def act_trucks(self, form, sess):
         do = form.get("do")
@@ -1074,5 +1253,10 @@ def serve(port: int | None = None, host: str = "0.0.0.0") -> None:
     settings = config.load_settings()
     port = port or int(settings["panel_port"])
     server = ThreadingHTTPServer((host, port), Handler)
-    print(f"Tax Suite panel on http://{host}:{port}")
+    scheme = "http"
+    if tls.enabled():
+        server.socket = tls.wrap(server.socket)
+        scheme = "https"
+        Handler.secure_cookie = True
+    print(f"Tax Suite panel on {scheme}://{host}:{port}")
     server.serve_forever()
