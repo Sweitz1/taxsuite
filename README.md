@@ -23,7 +23,7 @@ Paperless-ngx 3.6.2, Valkey 9.2.2, Docassemble 1.10.22.
 
 | Folder | What |
 |---|---|
-| `~/TaxVault/<YEAR>/` | Your documents by year: 01-Income, 02-Deductions, 03-Receipts, 04-Bank-Statements, 05-Ledger, 06-Filed-Return, 07-IRS-State-Letters, 08-Workpapers, 00-Unsorted |
+| `~/TaxVault/<YEAR>/` | Your documents by year: 01-Income, 02-Deductions, 03-Receipts, 04-Bank-Statements, 05-Ledger, 06-Filed-Return, 07-IRS-State-Letters, 08-Workpapers, 09-Farm, 10-Trucking, 00-Unsorted |
 | `~/TaxVault/00-Inbox/` | Drop scans here. Paperless takes them in and removes them from this folder. |
 | `~/.config/taxsuite/` | Settings and the generated logins (only your user can read them) |
 | `~/.local/share/taxsuite/` | Paperless and Docassemble data |
@@ -46,7 +46,7 @@ It asks for your password (nothing shows while you type) and ends back at the pr
 with no red `E:` lines.
 
 **2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_0.6.0_all.deb` and `taxsuite_0.6.0_all.deb`.
+`taxsuite-stack_0.7.0_all.deb` and `taxsuite_0.7.0_all.deb`.
 
 **3. Go to the Downloads folder.**
 
@@ -58,7 +58,7 @@ cd ~/Downloads
 a few minutes.
 
 ```
-sudo apt install ./taxsuite-stack_0.6.0_all.deb ./taxsuite_0.6.0_all.deb
+sudo apt install ./taxsuite-stack_0.7.0_all.deb ./taxsuite_0.7.0_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -165,6 +165,20 @@ Nothing is used before you approve it.
   yet, the local AI (Ollama, on the Pi only) suggests a receipt type and total. It has no tools
   and its answer must be one of the fixed types. Approving a suggestion sets the type in
   Paperless and adds the total to Deductions. Needs `taxsuite ai-setup` first.
+
+## Farm and trucking
+
+- TaxVault has **09-Farm** (sales, program payments, co-op 1099-PATR, crop insurance, feed,
+  seed and fertilizer, fuel, vet, repairs, labor, equipment, land rent) and **10-Trucking**
+  (settlements, fuel, maintenance, tolls and scales, per diem log, Form 2290, IFTA, insurance
+  and permits, truck purchase or lease), each with matching Paperless document types.
+- 1099-G (including farm program payments in box 7), 1099-PATR and 1099-MISC (rents, crop
+  insurance) are read into the review queue.
+- The checklist questions ask about farming, renting out farmland and driving as an
+  owner-operator or a company driver.
+- **Travel** has the mileage log and a days-away-from-home log for truck drivers' per diem.
+- A hobby farm is taxed differently from a farm run as a business. Ask whoever prepares the
+  return which one applies; the suite only keeps the records.
 
 ## Optional extras
 

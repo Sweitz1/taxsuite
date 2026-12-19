@@ -48,6 +48,24 @@ FORMS = {
         ("1g", "Wash sale loss disallowed (total)", r"(total\s*)?wash\s*sale\s*loss\s*disallowed"),
         ("4", "Federal income tax withheld", WITHHELD),
     ],
+    "1099-MISC": [
+        ("1", "Rents", r"(?<![a-z])rents(?![a-z])"),
+        ("2", "Royalties", r"royalties"),
+        ("3", "Other income", r"(?<![a-z])other\s*income"),
+        ("4", "Federal income tax withheld", WITHHELD),
+        ("9", "Crop insurance proceeds", r"crop\s*insurance\s*proceeds"),
+    ],
+    "1099-G": [
+        ("1", "Unemployment compensation", r"unemployment\s*compensation"),
+        ("2", "State or local income tax refunds", r"state\s*or\s*local\s*income\s*tax\s*refunds"),
+        ("4", "Federal income tax withheld", WITHHELD),
+        ("7", "Agriculture payments", r"agricultur(e|al)\s*payments"),
+    ],
+    "1099-PATR": [
+        ("1", "Patronage dividends", r"(?<!non)patronage\s*dividends"),
+        ("2", "Nonpatronage distributions", r"nonpatronage\s*distributions"),
+        ("4", "Federal income tax withheld", WITHHELD),
+    ],
     "1099-R": [
         ("1", "Gross distribution", r"gross\s*distribution"),
         ("2a", "Taxable amount", r"taxable\s*amount(?!\s*not)"),
@@ -73,7 +91,7 @@ DEDUCTION_FORMS = {"1098 Mortgage Interest", "1098-T Tuition"}
 BY_HAND = "Entered by hand"
 HAND_CATEGORIES = ["Property tax", "Charity (cash)", "Charity (goods)", "Medical and dental",
                    "Education", "Retirement contributions", "Home office", "Vehicle mileage",
-                   "Business expense", "Other deduction"]
+                   "Business expense", "Farm expense", "Truck expense", "Other deduction"]
 
 
 def kind_of(item: dict) -> str:

@@ -18,7 +18,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, ai, backup, config, docassemble, extract, hermes, insights, interview, ledger, paperless, stack, summary, vault
+from . import __version__, ai, backup, config, docassemble, extract, hermes, insights, interview, perdiem, ledger, paperless, stack, summary, vault
 
 SESSION_HOURS = 12
 MAX_UPLOAD = 60 * 1024 * 1024
@@ -28,7 +28,7 @@ JOBS: dict[str, dict] = {}
 LOCK = threading.Lock()
 
 NAV = [("/", "Home"), ("/documents", "Documents"), ("/checklist", "Checklist"),
-       ("/review", "Review queue"), ("/income", "Income"), ("/deductions", "Deductions"), ("/ledger", "Ledger"), ("/mileage", "Mileage"), ("/summary", "Summary"), ("/backups", "Backups"), ("/settings", "Settings")]
+       ("/review", "Review queue"), ("/income", "Income"), ("/deductions", "Deductions"), ("/ledger", "Ledger"), ("/mileage", "Travel"), ("/summary", "Summary"), ("/backups", "Backups"), ("/settings", "Settings")]
 
 CSS = """
 :root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--mute:#5b6476;--line:#dfe3ea;--accent:#1f5fbf;
@@ -193,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
                    "/backup": self.act_backup, "/settings": self.act_settings,
                    "/paperless-setup": self.act_paperless_setup, "/read-numbers": self.act_read,
                    "/by-hand": self.act_by_hand, "/interview": self.act_interview,
-                   "/ai-suggest": self.act_ai_suggest, "/admin": self.act_admin, "/da-install": self.act_da_install, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/ledger": self.act_ledger, "/summary": self.act_summary}
+                   "/ai-suggest": self.act_ai_suggest, "/admin": self.act_admin, "/da-install": self.act_da_install, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/perdiem": self.act_perdiem, "/ledger": self.act_ledger, "/summary": self.act_summary}
         if path in actions:
             return actions[path](form, sess)
         self.send("<h1>Not found</h1>", 404)
@@ -559,8 +559,27 @@ entering your return, not a tax calculation.</p></div>{self.compare_table(year, 
 <div class="card"><h2>Total miles</h2><table>{totals or "<tr><td class=mute>No trips yet.</td></tr>"}</table>
 <p class="mute">Miles only. Look up the IRS rate for {year} when you file.</p></div>
 <div class="card"><h2>Trips</h2><table><tr><th>Date</th><th>Purpose</th><th>Trip</th><th style="text-align:right">
-Miles</th><th></th></tr>{rows or "<tr><td colspan=5 class=mute>None yet.</td></tr>"}</table></div>"""
-        self.page("Mileage", body, sess)
+Miles</th><th></th></tr>{rows or "<tr><td colspan=5 class=mute>None yet.</td></tr>"}</table></div>
+{self.perdiem_section(sess, year)}"""
+        self.page("Travel", body, sess)
+
+    def perdiem_section(self, sess, year: int) -> str:
+        t = perdiem.totals(year)
+        trips = [r for r in perdiem.load(year) if not r.get("removed")]
+        rows = "".join(
+            f"<tr><td>{esc(r['leave'])}</td><td>{esc(r['back'])}</td><td>{esc(r['trip'])}</td><td>"
+            f"{self.button(sess, '/perdiem', 'Remove', {'do': 'remove', 'id': r['id']}, plain=True)}</td></tr>"
+            for r in reversed(trips))
+        return f"""<div class="card"><h2>Days away from home (truck driving)</h2>
+<form method="post" action="/perdiem?year={year}">{self.csrf(sess)}<p>Left <input type="date" name="leave">
+Back <input type="date" name="back"> <input name="trip" placeholder="Run or load, e.g. Chicago and back"
+size="26"> <button>Add</button></p></form>
+<p><b>{t["full"]}</b> full days and <b>{t["partial"]}</b> partial days (leaving and return days) in {year},
+from {t["trips"]} trips.</p><p class="mute">For per diem, look up the IRS special transportation-industry
+rate for {year}. Partial days count at 75%. Company drivers on a W-2 usually cannot deduct this on the
+federal return. Saved in <code>{esc(perdiem.log_path(year))}</code>.</p>
+<table><tr><th>Left</th><th>Back</th><th>Trip</th><th></th></tr>
+{rows or "<tr><td colspan=4 class=mute>None yet.</td></tr>"}</table></div>"""
 
     def backups(self, sess):
         settings = config.load_settings()
@@ -741,6 +760,15 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
     def act_da_install(self, form, sess):
         run_job("da", docassemble.install)
         self.redirect(f"/settings?year={self.year()}", "Putting the interview into Docassemble.")
+
+    def act_perdiem(self, form, sess):
+        year = self.year()
+        with LOCK:
+            if form.get("do") == "remove":
+                msg = perdiem.remove_trip(year, form.get("id", ""))
+            else:
+                msg = perdiem.add_trip(year, form.get("leave", ""), form.get("back", ""), form.get("trip", ""))
+        self.redirect(f"/mileage?year={year}", msg)
 
     def act_ledger(self, form, sess):
         year = self.year()

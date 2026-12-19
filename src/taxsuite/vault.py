@@ -14,7 +14,8 @@ from . import config
 INBOX = "00-Inbox"
 
 LAYOUT = {
-    "01-Income": ["W-2", "1099-NEC", "1099-INT", "1099-DIV", "1099-B", "1099-R", "SSA-1099", "Other"],
+    "01-Income": ["W-2", "1099-NEC", "1099-MISC", "1099-INT", "1099-DIV", "1099-B", "1099-R", "1099-G",
+                  "SSA-1099", "Other"],
     "02-Deductions": ["Mortgage-1098", "Property-Tax", "Charity", "Medical", "Education-1098-T", "Retirement"],
     "03-Receipts": ["Business", "Home-Office", "Vehicle-Mileage", "Medical", "Charity"],
     "04-Bank-Statements": [],
@@ -22,6 +23,11 @@ LAYOUT = {
     "06-Filed-Return": [],
     "07-IRS-State-Letters": [],
     "08-Workpapers": [],
+    "09-Farm": ["Sales-Livestock-Crops", "Program-Payments", "Coop-1099-PATR", "Crop-Insurance", "Feed",
+                "Seed-Fertilizer-Chemicals", "Fuel", "Vet-Breeding", "Repairs-Machinery", "Labor",
+                "Equipment-Purchases", "Land-Rent"],
+    "10-Trucking": ["Settlements", "Fuel", "Maintenance-Repairs", "Tolls-Scales-Parking", "Per-Diem-Log",
+                    "Form-2290-HVUT", "IFTA", "Insurance-Permits", "Truck-Purchase-Lease"],
 }
 
 # Paperless document type name -> folder inside the year. Names must be unique
@@ -34,6 +40,8 @@ DOCUMENT_TYPES = {
     "1099-B": "01-Income/1099-B",
     "1099-R": "01-Income/1099-R",
     "SSA-1099": "01-Income/SSA-1099",
+    "1099-MISC": "01-Income/1099-MISC",
+    "1099-G": "01-Income/1099-G",
     "Income - Other": "01-Income/Other",
     "1098 Mortgage Interest": "02-Deductions/Mortgage-1098",
     "Property Tax Bill": "02-Deductions/Property-Tax",
@@ -51,6 +59,26 @@ DOCUMENT_TYPES = {
     "Filed Return": "06-Filed-Return",
     "IRS or State Letter": "07-IRS-State-Letters",
     "Workpaper": "08-Workpapers",
+    "Farm - Sales Record": "09-Farm/Sales-Livestock-Crops",
+    "Farm - Program Payment Letter": "09-Farm/Program-Payments",
+    "1099-PATR": "09-Farm/Coop-1099-PATR",
+    "Farm - Crop Insurance": "09-Farm/Crop-Insurance",
+    "Farm - Feed": "09-Farm/Feed",
+    "Farm - Seed Fertilizer Chemicals": "09-Farm/Seed-Fertilizer-Chemicals",
+    "Farm - Fuel": "09-Farm/Fuel",
+    "Farm - Vet Breeding": "09-Farm/Vet-Breeding",
+    "Farm - Repairs Machinery": "09-Farm/Repairs-Machinery",
+    "Farm - Labor": "09-Farm/Labor",
+    "Farm - Equipment Purchase": "09-Farm/Equipment-Purchases",
+    "Farm - Land Rent": "09-Farm/Land-Rent",
+    "Truck - Settlement Statement": "10-Trucking/Settlements",
+    "Truck - Fuel Receipt": "10-Trucking/Fuel",
+    "Truck - Maintenance Repair": "10-Trucking/Maintenance-Repairs",
+    "Truck - Tolls Scales Parking": "10-Trucking/Tolls-Scales-Parking",
+    "Form 2290 HVUT": "10-Trucking/Form-2290-HVUT",
+    "IFTA Report": "10-Trucking/IFTA",
+    "Truck - Insurance Permits": "10-Trucking/Insurance-Permits",
+    "Truck - Purchase Lease": "10-Trucking/Truck-Purchase-Lease",
 }
 
 UNSORTED = "00-Unsorted"
