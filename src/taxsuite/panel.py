@@ -18,7 +18,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, ai, backup, config, docassemble, extract, hermes, insights, ifta, interview, perdiem, ledger, paperless, stack, summary, vault
+from . import __version__, ai, backup, config, docassemble, extract, hermes, insights, ifta, interview, perdiem, records, ledger, paperless, stack, summary, vault
 
 SESSION_HOURS = 12
 MAX_UPLOAD = 60 * 1024 * 1024
@@ -28,7 +28,7 @@ JOBS: dict[str, dict] = {}
 LOCK = threading.Lock()
 
 NAV = [("/", "Home"), ("/documents", "Documents"), ("/checklist", "Checklist"),
-       ("/review", "Review queue"), ("/income", "Income"), ("/deductions", "Deductions"), ("/ledger", "Ledger"), ("/mileage", "Travel"), ("/ifta", "IFTA / IRP"), ("/summary", "Summary"), ("/backups", "Backups"), ("/settings", "Settings")]
+       ("/review", "Review queue"), ("/income", "Income"), ("/deductions", "Deductions"), ("/ledger", "Ledger"), ("/mileage", "Travel"), ("/ifta", "IFTA / IRP"), ("/trucks", "Form 2290"), ("/equipment", "Equipment"), ("/summary", "Summary"), ("/backups", "Backups"), ("/settings", "Settings")]
 
 CSS = """
 :root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--mute:#5b6476;--line:#dfe3ea;--accent:#1f5fbf;
@@ -170,7 +170,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect("/login")
         routes = {"/": self.home, "/documents": self.documents, "/checklist": self.checklist, "/interview": self.interview,
                   "/review": self.review, "/income": self.income, "/deductions": self.deductions,
-                  "/ledger": self.ledger, "/mileage": self.mileage, "/ifta": self.ifta_page, "/summary": self.summary, "/summary.pdf": self.summary_pdf, "/backups": self.backups, "/settings": self.settings}
+                  "/ledger": self.ledger, "/mileage": self.mileage, "/ifta": self.ifta_page, "/trucks": self.trucks_page,
+                  "/equipment": self.equipment_page, "/capture": self.capture_page, "/summary": self.summary, "/summary.pdf": self.summary_pdf, "/backups": self.backups, "/settings": self.settings}
         if path in routes:
             return routes[path](sess)
         self.send("<h1>Not found</h1>", 404)
@@ -193,7 +194,8 @@ class Handler(BaseHTTPRequestHandler):
                    "/backup": self.act_backup, "/settings": self.act_settings,
                    "/paperless-setup": self.act_paperless_setup, "/read-numbers": self.act_read,
                    "/by-hand": self.act_by_hand, "/interview": self.act_interview,
-                   "/ai-suggest": self.act_ai_suggest, "/admin": self.act_admin, "/da-install": self.act_da_install, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/perdiem": self.act_perdiem, "/ifta": self.act_ifta, "/ledger": self.act_ledger, "/summary": self.act_summary}
+                   "/ai-suggest": self.act_ai_suggest, "/admin": self.act_admin, "/da-install": self.act_da_install, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/perdiem": self.act_perdiem, "/ifta": self.act_ifta, "/trucks": self.act_trucks,
+                   "/equipment": self.act_equipment, "/estimated": self.act_estimated, "/capture": self.act_capture, "/ledger": self.act_ledger, "/summary": self.act_summary}
         if path in actions:
             return actions[path](form, sess)
         self.send("<h1>Not found</h1>", 404)
@@ -282,7 +284,7 @@ on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></
         year = self.year()
         counts = vault.summary(year) if (config.vault_path() / str(year)).exists() else []
         total = sum(r["count"] for r in counts)
-        notes = insights.missing_documents(year)
+        notes = records.reminders() + insights.missing_documents(year)
         season = insights.season_reminder()
         alerts = ""
         if season or notes:
@@ -333,6 +335,7 @@ on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></
         body = f"""<div class="card"><h2>Add documents</h2>
 <form method="post" action="/upload?year={year}" enctype="multipart/form-data">{self.csrf(sess)}
 <input type="file" name="files" multiple accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff"> <button>Send to Paperless</button></form>
+<p>On your phone, use <a href="/capture">Capture a receipt</a> to take a photo straight into the inbox.</p>
 <p class="mute">Files go to <code>{esc(config.vault_path() / vault.INBOX)}</code>. Paperless reads them within a
 minute or two. In Paperless, set each document's <b>Document type</b> and <b>Tax Year</b>; it then files the
 document under that year and category.</p></div>
@@ -536,7 +539,8 @@ to CSV</b>, pick all accounts and the dates of {year}, then add the file here.</
         body = f"""<div class="card">{wait}<table><tr><th>Form</th><th>Box</th><th style="text-align:right">
 Total</th></tr>{rows or "<tr><td colspan=3 class='mute'>No approved amounts yet.</td></tr>"}</table>
 <p class="mute">Totals of the amounts you approved, added up across documents. This is a worksheet for
-entering your return, not a tax calculation.</p></div>{self.compare_table(year, "income")}"""
+entering your return, not a tax calculation.</p></div>{self.compare_table(year, "income")}
+{self.estimated_section(sess, year)}"""
         self.page("Income", body, sess)
 
     def mileage(self, sess):
@@ -641,6 +645,115 @@ From <input type="date" name="irp_start" value="{irp_start}"> to <input type="da
 {recent_rows or "<tr><td colspan=6 class=mute>None yet.</td></tr>"}</table></div>"""
         self.page("IFTA / IRP", body, sess)
 
+    def perdiem_estimate(self, year: int) -> str:
+        e = perdiem.estimate(year)
+        if not e["amount"] and not e["unknown_days"]:
+            return ""
+        unknown = (f' <span class="warn">{e["unknown_days"]} days fall after the newest rate the suite knows; '
+                   "add the new IRS rate in a suite update.</span>") if e["unknown_days"] else ""
+        return (f"<p>At the IRS special transportation rate ({esc(', '.join(e['notices']))}): about "
+                f"<b>{e['amount']:,.2f}</b> for meals and incidentals.{unknown}</p><p class='warn'>Check the rate every year: "
+                f"it was last checked on {e['checked']}. Drivers under DOT hours-of-service rules may deduct 80% of it "
+                "if they are self-employed; ask whoever prepares the return.</p>")
+
+    def trucks_page(self, sess):
+        rows = ""
+        for r in records.f2290_status():
+            miles = (f"{r['miles']:,.0f} of {r['limit']:,}" if r["limit"] else f"{r['miles']:,.0f}")
+            sched = esc(r["schedule1"]) if r["schedule1"] else (
+                f'<form method="post" action="/trucks?year={self.year()}" class="inline">{self.csrf(sess)}'
+                f'<input type="hidden" name="do" value="schedule1"><input type="hidden" name="id" value="{esc(r["id"])}">'
+                '<input type="date" name="date" required> <button class="plain">Got it</button></form>')
+            cls = "bad" if "Overdue" in r["note"] or "Went over" in r["note"] else "warn"
+            rows += (f"<tr><td>{esc(r['truck'])}<br><span class=mute>{esc(r['vin'])}</span></td>"
+                     f"<td>{esc(r['start'])} to {esc(r['end'])}</td><td>{esc(r['first_used'])}<br>due {esc(r['due'])}</td>"
+                     f"<td>{esc(r['weight'])}</td><td>{esc(r['suspended'])}<br>{miles} mi</td><td>{sched}</td>"
+                     f"<td class='{cls}'>{esc(r['note'])}</td><td>"
+                     + self.button(sess, "/trucks", "Remove", {"do": "remove", "id": r["id"]}, plain=True) + "</td></tr>")
+        body = f"""<div class="card"><h2>Add a truck's Form 2290</h2>
+<form method="post" action="/trucks?year={self.year()}">{self.csrf(sess)}<input type="hidden" name="do" value="add">
+<p><input name="truck" placeholder="Truck" size="8"> <input name="vin" placeholder="VIN" size="18">
+First used <input type="month" name="first_used"> <input name="weight" placeholder="Weight category, e.g. V" size="14">
+<select name="suspended"><option value="no">Taxed</option><option value="yes">Suspended (5,000 mi)</option>
+<option value="agricultural">Suspended, farm (7,500 mi)</option></select>
+Schedule 1 received <input type="date" name="schedule1"> <button>Save</button></p></form>
+<p class="mute">The 2290 year runs July 1 to June 30. A truck first used in July is due August 31; later, by the
+end of the next month. Keep the stamped Schedule 1 in 10-Trucking/Form-2290-HVUT. Suspended-truck miles come
+from the IFTA / IRP log.</p></div>
+<div class="card"><table><tr><th>Truck</th><th>Period</th><th>First used</th><th>Weight</th><th>Suspended</th>
+<th>Schedule 1</th><th>Note</th><th></th></tr>{rows or "<tr><td colspan=8 class=mute>No trucks yet.</td></tr>"}</table></div>"""
+        self.page("Form 2290", body, sess)
+
+    def equipment_page(self, sess):
+        items = records.assets()
+        kinds = "".join(f"<option>{k}</option>" for k in records.ASSET_KINDS)
+        names = "".join(f'<option value="{esc(a["id"])}">{esc(a["name"])}</option>' for a in items if not a["sold"])
+        rows = ""
+        for a in items:
+            sold = (f"sold {esc(a['sold'])} for {float(a['sold_for']):,.2f}" if a["sold"] else
+                    f'<form method="post" action="/equipment?year={self.year()}" class="inline">{self.csrf(sess)}'
+                    f'<input type="hidden" name="do" value="sell"><input type="hidden" name="id" value="{esc(a["id"])}">'
+                    '<input type="date" name="sold" required> <input name="sold_for" placeholder="Price" size="8" required>'
+                    ' <button class="plain">Sold</button></form>')
+            rows += (f"<tr><td>{esc(a['name'])}<br><span class=mute>{esc(a['kind'])}</span></td><td>{esc(a['bought'])}</td>"
+                     f"<td style='text-align:right'>{float(a['cost']):,.2f}</td><td style='text-align:right'>{a['service_total']:,.2f}</td>"
+                     f"<td>{sold}</td><td>" + self.button(sess, "/equipment", "Remove", {"do": "remove", "id": a["id"]}, plain=True)
+                     + "</td></tr>")
+        names_by_id = {a["id"]: a["name"] for a in items}
+        srows = "".join(
+            f"<tr><td>{esc(s['date'])}</td><td>{esc(names_by_id.get(s['asset'], '?'))}</td><td>{esc(s['meter'])}</td>"
+            f"<td>{esc(s['work'])}</td><td style='text-align:right'>{float(s['cost'] or 0):,.2f}</td><td>"
+            + self.button(sess, "/equipment", "Remove", {"do": "remove-service", "id": s["id"]}, plain=True) + "</td></tr>"
+            for s in records.services()[:60])
+        body = f"""<div class="card"><h2>Add a truck, trailer, tractor or machine</h2>
+<form method="post" action="/equipment?year={self.year()}">{self.csrf(sess)}<input type="hidden" name="do" value="add">
+<p><input name="name" placeholder="Name, e.g. Peterbilt 579" size="22"> <select name="kind">{kinds}</select>
+Bought <input type="date" name="bought"> <input name="cost" placeholder="Cost" size="9" inputmode="decimal">
+<input name="note" placeholder="Note (serial, VIN)" size="18"> <button>Save</button></p></form>
+<p class="mute">Purchase dates and costs are what the return needs for depreciation. Keep the bills of sale in
+09-Farm/Equipment-Purchases or 10-Trucking/Truck-Purchase-Lease.</p></div>
+<div class="card"><table><tr><th>Item</th><th>Bought</th><th style="text-align:right">Cost</th>
+<th style="text-align:right">Upkeep so far</th><th>Sold</th><th></th></tr>
+{rows or "<tr><td colspan=6 class=mute>Nothing yet.</td></tr>"}</table></div>
+<div class="card"><h2>Maintenance</h2><form method="post" action="/equipment?year={self.year()}">{self.csrf(sess)}
+<input type="hidden" name="do" value="service"><p><select name="asset">{names}</select>
+<input type="date" name="date"> <input name="meter" placeholder="Miles or hours" size="11">
+<input name="work" placeholder="Work done, e.g. oil and filters" size="24"> <input name="cost" placeholder="Cost" size="8"
+inputmode="decimal"> <button>Add</button></p></form>
+<table><tr><th>Date</th><th>Item</th><th>Meter</th><th>Work</th><th style="text-align:right">Cost</th><th></th></tr>
+{srows or "<tr><td colspan=6 class=mute>None yet.</td></tr>"}</table></div>"""
+        self.page("Equipment", body, sess)
+
+    def estimated_section(self, sess, year: int) -> str:
+        paid = records.payments(year)
+        totals = records.payment_totals(year)
+        dates = "".join(f"<li>Payment {q}: {d}</li>" for q, d in records.estimated_due_dates(year))
+        rows = "".join(
+            f"<tr><td>{esc(p['date'])}</td><td>{esc(p['who'])}</td><td>Q{esc(p['quarter'])}</td>"
+            f"<td style='text-align:right'>{float(p['amount']):,.2f}</td><td>{esc(p['confirmation'])}</td><td>"
+            + self.button(sess, "/estimated", "Remove", {"do": "remove", "id": p["id"]}, plain=True) + "</td></tr>"
+            for p in paid)
+        return f"""<div class="card"><h2>Estimated tax payments for {year}</h2><ul>{dates}</ul>
+<p class="mute">Federal due dates, moved off weekends; a holiday can move one by a day. If at least two-thirds of
+income is from farming, there is a single January payment instead. Check state dates separately.</p>
+<form method="post" action="/estimated?year={year}">{self.csrf(sess)}<p><input type="date" name="date">
+<select name="quarter"><option value="1">Q1</option><option value="2">Q2</option><option value="3">Q3</option>
+<option value="4">Q4</option></select> <select name="who"><option>Federal</option><option>State</option></select>
+<input name="amount" placeholder="Amount" size="9" inputmode="decimal">
+<input name="confirmation" placeholder="Confirmation number" size="18"> <button>Record payment</button></p></form>
+<p>Paid so far: federal <b>{totals["Federal"]:,.2f}</b>, state <b>{totals["State"]:,.2f}</b></p>
+<table><tr><th>Date</th><th>To</th><th>Quarter</th><th style="text-align:right">Amount</th><th>Confirmation</th><th></th></tr>
+{rows or "<tr><td colspan=6 class=mute>None recorded.</td></tr>"}</table></div>"""
+
+    def capture_page(self, sess):
+        body = f"""<div class="card" style="text-align:center"><form method="post" action="/capture?year={self.year()}"
+enctype="multipart/form-data">{self.csrf(sess)}<p><label class="btn" style="font-size:1.3rem;padding:1rem 1.5rem">
+Take a photo of a receipt<input type="file" name="files" accept="image/*,.pdf" capture="environment" multiple
+style="display:block;margin:1rem auto"></label></p><p><button style="font-size:1.2rem">Send to Paperless</button></p></form>
+<p class="mute">Works on your phone on the home Wi-Fi. Open this page at http://&lt;the Pi's name&gt;:8800/capture and
+add it to your home screen. Nothing is sent over the internet.</p></div>"""
+        self.page("Capture a receipt", body, sess)
+
     def perdiem_section(self, sess, year: int) -> str:
         t = perdiem.totals(year)
         trips = [r for r in perdiem.load(year) if not r.get("removed")]
@@ -653,8 +766,7 @@ From <input type="date" name="irp_start" value="{irp_start}"> to <input type="da
 Back <input type="date" name="back"> <input name="trip" placeholder="Run or load, e.g. Chicago and back"
 size="26"> <button>Add</button></p></form>
 <p><b>{t["full"]}</b> full days and <b>{t["partial"]}</b> partial days (leaving and return days) in {year},
-from {t["trips"]} trips.</p><p class="mute">For per diem, look up the IRS special transportation-industry
-rate for {year}. Partial days count at 75%. Company drivers on a W-2 usually cannot deduct this on the
+from {t["trips"]} trips.</p>{self.perdiem_estimate(year)}<p class="mute">Partial days count at 75%. Company drivers on a W-2 usually cannot deduct this on the
 federal return. Saved in <code>{esc(perdiem.log_path(year))}</code>.</p>
 <table><tr><th>Left</th><th>Back</th><th>Trip</th><th></th></tr>
 {rows or "<tr><td colspan=4 class=mute>None yet.</td></tr>"}</table></div>"""
@@ -706,7 +818,7 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
         run_job("stack", lambda: "Started." if func() == 0 else "Docker reported an error. Run 'taxsuite status' on the Pi.")
         self.redirect(f"/?year={self.year()}", "Working on it.")
 
-    def act_upload(self, form, sess):
+    def act_upload(self, form, sess, back: str = "/documents"):
         inbox = vault.ensure_inbox(config.vault_path())
         saved = 0
         for name, data in form.get("_files", []):
@@ -720,7 +832,7 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
                 n += 1
             target.write_bytes(data or b"")
             saved += 1
-        self.redirect(f"/documents?year={self.year()}", f"{saved} file(s) sent to Paperless.")
+        self.redirect(f"{back}?year={self.year()}", f"{saved} file(s) sent to Paperless.")
 
     def act_sync(self, form, sess):
         year = self.year()
@@ -866,6 +978,52 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
             else:
                 msg = "Unknown action."
         self.redirect(f"/ifta?year={year}", msg)
+
+    def act_trucks(self, form, sess):
+        do = form.get("do")
+        with LOCK:
+            if do == "add":
+                msg = records.add_2290(form.get("truck", ""), form.get("vin", ""), form.get("first_used", ""),
+                                       form.get("weight", ""), form.get("suspended", ""), form.get("schedule1", ""))
+            elif do == "schedule1":
+                msg = records.set_schedule1(form.get("id", ""), form.get("date", ""))
+            elif do == "remove":
+                msg = records.remove_2290(form.get("id", ""))
+            else:
+                msg = "Unknown action."
+        self.redirect(f"/trucks?year={self.year()}", msg)
+
+    def act_equipment(self, form, sess):
+        do = form.get("do")
+        with LOCK:
+            if do == "add":
+                msg = records.add_asset(form.get("name", ""), form.get("kind", ""), form.get("bought", ""),
+                                        form.get("cost", ""), form.get("note", ""))
+            elif do == "sell":
+                msg = records.sell_asset(form.get("id", ""), form.get("sold", ""), form.get("sold_for", ""))
+            elif do == "service":
+                msg = records.add_service(form.get("asset", ""), form.get("date", ""), form.get("meter", ""),
+                                          form.get("work", ""), form.get("cost", ""))
+            elif do == "remove":
+                msg = records.remove_asset(form.get("id", ""))
+            elif do == "remove-service":
+                msg = records.remove_service(form.get("id", ""))
+            else:
+                msg = "Unknown action."
+        self.redirect(f"/equipment?year={self.year()}", msg)
+
+    def act_estimated(self, form, sess):
+        year = self.year()
+        with LOCK:
+            if form.get("do") == "remove":
+                msg = records.remove_payment(year, form.get("id", ""))
+            else:
+                msg = records.add_payment(year, form.get("date", ""), form.get("quarter", ""), form.get("who", ""),
+                                          form.get("amount", ""), form.get("confirmation", ""))
+        self.redirect(f"/income?year={year}", msg)
+
+    def act_capture(self, form, sess):
+        self.act_upload(form, sess, back="/capture")
 
     def act_ledger(self, form, sess):
         year = self.year()

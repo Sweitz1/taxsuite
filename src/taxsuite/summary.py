@@ -9,7 +9,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import config, extract, ledger, vault
+from . import config, extract, ledger, perdiem, records, vault
 
 
 def esc(value) -> str:
@@ -60,6 +60,17 @@ def build_html(year: int) -> str:
         f"<tr><td>{'Yes' if c.get('done') else 'No'}</td><td>{esc(c['item'])}</td><td>{esc(c.get('note', ''))}</td></tr>"
         for c in checklist)
     docs_html = "".join(f"<tr><td>{esc(d['category'])}</td><td class='n'>{d['count']}</td></tr>" for d in docs)
+    pays = records.payments(year)
+    payments_html = ("<table><tr><th>Date</th><th>To</th><th>Quarter</th><th class='n'>Amount</th></tr>" + "".join(
+        f"<tr><td>{esc(p['date'])}</td><td>{esc(p['who'])}</td><td>Q{esc(p['quarter'])}</td>"
+        f"<td class='n'>{money(float(p['amount']))}</td></tr>" for p in pays) + "</table>") if pays else \
+        "<p class='mute'>None recorded.</p>"
+    days = perdiem.totals(year)
+    est = perdiem.estimate(year)
+    perdiem_html = (f"<p>{days['full']} full days and {days['partial']} partial days from {days['trips']} trips. "
+                    f"At the IRS transportation rate ({esc(', '.join(est['notices']) or 'none known')}): about "
+                    f"{money(est['amount'])}. Check the rate for the year before using it.</p>") if days["trips"] else \
+        "<p class='mute'>No trips logged.</p>"
     made = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <title>Tax summary {year}</title><style>
@@ -74,6 +85,8 @@ not a tax calculation. Every amount here was approved or entered by you.</p>
 <h2>Income (approved amounts from your forms)</h2>{_table(income)}
 <h2>Deductions and credits</h2>{_table(deductions)}
 <h2>Ledger totals (GnuCash)</h2>{ledger_html}
+<h2>Estimated tax payments</h2>{payments_html}
+<h2>Truck driving: days away</h2>{perdiem_html}
 <h2>Document checklist</h2><table><tr><th>Received</th><th>Document</th><th>Note</th></tr>{check_html}</table>
 <h2>Documents in TaxVault</h2><table><tr><th>Folder</th><th class='n'>Files</th></tr>{docs_html}</table>
 </body></html>"""

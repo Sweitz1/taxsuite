@@ -46,7 +46,7 @@ It asks for your password (nothing shows while you type) and ends back at the pr
 with no red `E:` lines.
 
 **2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_0.8.0_all.deb` and `taxsuite_0.8.0_all.deb`.
+`taxsuite-stack_0.9.0_all.deb` and `taxsuite_0.9.0_all.deb`.
 
 **3. Go to the Downloads folder.**
 
@@ -58,7 +58,7 @@ cd ~/Downloads
 a few minutes.
 
 ```
-sudo apt install ./taxsuite-stack_0.8.0_all.deb ./taxsuite_0.8.0_all.deb
+sudo apt install ./taxsuite-stack_0.9.0_all.deb ./taxsuite_0.9.0_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -183,6 +183,18 @@ Nothing is used before you approve it.
   and percentages per jurisdiction for the reporting period (July 1 to June 30 by default).
   **Save these reports as spreadsheet files** writes CSVs into 10-Trucking/IFTA. It does not
   use tax rates; multiply the net gallons by the quarter's rates from iftach.org when you file.
+- **Form 2290** page: each truck's tax period (July 1 to June 30), due date, weight category,
+  stamped Schedule 1 date, and for suspended trucks the miles used against the 5,000-mile
+  limit (7,500 for farm trucks), taken from the IFTA / IRP log. Home warns before it is due.
+- **Equipment** page: trucks, trailers, tractors and implements with purchase date and cost
+  (for depreciation), sale details, and a maintenance history with upkeep totals.
+- **Estimated tax**: the Income page lists the federal due dates (moved off weekends) and records
+  federal and state payments. Home reminds you three weeks before each one.
+- **Per diem**: Travel shows an estimate from the IRS special transportation rate. The rates are
+  in `perdiem.py` with the IRS Notice they came from; check them every year.
+- **Phone capture**: on the home Wi-Fi, open `http://<the Pi's name>:8800/capture` on your phone,
+  take a photo of a receipt and it goes straight to the Paperless inbox. Run `taxsuite firewall`
+  once so the phone can reach the Pi. Nothing goes over the internet.
 - A hobby farm is taxed differently from a farm run as a business. Ask whoever prepares the
   return which one applies; the suite only keeps the records.
 

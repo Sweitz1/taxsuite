@@ -89,3 +89,47 @@ def totals(year: int) -> dict:
         f, p = days(datetime.date.fromisoformat(r["leave"]), datetime.date.fromisoformat(r["back"]), year)
         full, partial = full + f, partial + p
     return {"full": full, "partial": partial, "trips": sum(1 for r in load(year) if not r.get("removed"))}
+
+
+# IRS special M&IE rate for transportation-industry workers, per full day in the
+# continental US, by the date the IRS year starts (October 1).
+# CHECK EVERY YEAR: the IRS publishes the new rate each September in a Notice.
+RATES = {
+    datetime.date(2024, 10, 1): (80.0, "Notice 2024-68"),
+    datetime.date(2025, 10, 1): (80.0, "Notice 2025-54"),
+    datetime.date(2026, 10, 1): (80.0, "Notice 2026-60"),
+}
+RATES_CHECKED = "2026-12-19"
+
+
+def rate_for(day: datetime.date) -> tuple[float, str] | None:
+    starts = [s for s in RATES if s <= day]
+    if not starts:
+        return None
+    start = max(starts)
+    if day >= datetime.date(start.year + 1, 10, 1):
+        return None  # past the newest known rate: the new Notice has not been added yet
+    return RATES[start]
+
+
+def estimate(year: int) -> dict:
+    """Full days at the rate and partial days at 75%, per known rate period. Not a tax calculation."""
+    amount, unknown_days, notices = 0.0, 0, set()
+    for r in load(year):
+        if r.get("removed"):
+            continue
+        leave, back = datetime.date.fromisoformat(r["leave"]), datetime.date.fromisoformat(r["back"])
+        day = leave
+        while day <= back:
+            if day.year == year:
+                found = rate_for(day)
+                if found is None:
+                    unknown_days += 1
+                else:
+                    rate, notice = found
+                    notices.add(notice)
+                    partial = leave == back or day in (leave, back)
+                    amount += rate * (0.75 if partial else 1.0)
+            day += datetime.timedelta(days=1)
+    return {"amount": round(amount, 2), "unknown_days": unknown_days, "notices": sorted(notices),
+            "checked": RATES_CHECKED}
