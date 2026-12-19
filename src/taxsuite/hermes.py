@@ -30,6 +30,8 @@ MODELS = {
                     "thinking": False, "context": 131072},
     "llama3.2:3b": {"label": "Llama 3.2 3B: better answers, slower, no thinking step", "size_gb": 2.0,
                     "thinking": False, "context": 131072},
+    "qwen3.5:4b": {"label": "Qwen 3.5 4B: smartest, thinks and uses tools, slowest (Full edition)", "size_gb": 4.0,
+                   "thinking": True, "context": 262144},
 }
 
 

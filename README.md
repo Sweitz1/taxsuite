@@ -98,7 +98,8 @@ for it to finish before the next.
 
 1. Install **Raspberry Pi Imager** from raspberrypi.com/software and open it.
 2. Device: **Raspberry Pi 5**. Operating system: **Raspberry Pi OS (64-bit)** (the one with the
-   desktop). Storage: your SD card (64 GB is plenty; a card marked A2 is faster).
+   desktop). Storage: your SD card: 64 GB for the Light edition, 128 GB for the Full edition
+   (see "Light or Full" below). A card marked A2 is faster.
 3. When it offers to customise settings, say yes: pick a username and password, your Wi-Fi, and your
    time zone. Then write the card. This erases the card.
 4. Put the card in the Pi, connect screen, keyboard and mouse, power on, and finish the welcome
@@ -166,7 +167,17 @@ That gives your user permission to use Docker. Restart the Pi.
 taxsuite setup
 ```
 
-This downloads the containers (10 to 30 minutes the first time) and ends with:
+It first asks which edition you want and suggests one from the card size:
+
+```
+This card holds 128 GB. Which edition?
+  1. Light: for a 64 GB card
+  2. Full: for a 128 GB card or bigger  (suggested)
+Type 1 or 2 and press Enter [2]:
+```
+
+Press Enter to take the suggestion. Then it downloads the containers (10 to 30 minutes the first
+time) and ends with:
 
 ```
 All done.
@@ -407,6 +418,26 @@ You can pick another assistant model in Settings, under AI model for the assista
 **Download the chosen models now**. The assistant only talks with you; it never changes your
 numbers. Bigger models answer better but are slower and need more memory.
 
+## Light or Full edition
+
+The same program in two sizes. Pick at setup, or switch any time with `taxsuite edition full` or
+`taxsuite edition light`. Your documents and numbers stay the same.
+
+| | Light (64 GB card) | Full (128 GB card or bigger) |
+|---|---|---|
+| Receipt-sorting AI | Llama 3.2 1B (1.3 GB, fastest) | Llama 3.2 3B (2 GB, sorts better) |
+| Assistant AI | LFM3 1.7B (1.7 GB) | Qwen 3.5 4B (4 GB, smarter, thinks and uses tools, slower) |
+| AI memory cap | 4.5 GB | 6 GB |
+| Signing (DocuSeal) | off (turn on in Settings) | on |
+| GPS state map for trip import | downloaded when you ask | downloaded at setup |
+| Nightly backups kept on the card | 7 | 14 |
+| Space used after setup, about | 9 GB, 15 GB with the AI | 22 GB with the AI |
+| Docassemble | off | off |
+
+The Pi has 8 GB of memory in both editions, so a bigger card does not make it think faster. The Full
+edition's assistant answers better but slower (a few words a second), and Docassemble stays off by
+default because it needs about 2 GB of memory. The extra room is for your documents and backups.
+
 ## Keeping the Pi running smoothly (1.9)
 
 - **Memory caps.** Each container has a memory cap (Paperless 2.5 GB, its broker 256 MB,
@@ -461,6 +492,7 @@ numbers. Bigger models answer better but are slower and need more memory.
 | Command | What it does |
 |---|---|
 | `taxsuite setup` | First-time setup. Safe to run again: it only adds what is missing. |
+| `taxsuite edition [light\|full]` | Shows or switches the edition (models, memory caps, signing) |
 | `taxsuite preparer-packet 2026` | One ZIP of the year's papers for a tax preparer (`--usb` to copy it) |
 | `taxsuite open` | Opens the panel in its own window (the desktop icon does this) |
 | `taxsuite doctor` | Checks every part and saves a report that is safe to share |

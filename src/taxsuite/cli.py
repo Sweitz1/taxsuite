@@ -2,6 +2,7 @@
 
 import argparse
 import getpass
+import json
 import os
 import shutil
 import subprocess
@@ -27,6 +28,68 @@ def yes(question: str) -> bool:
         return False
 
 
+def tuning_action(settings: dict | None = None) -> str:
+    s = settings or config.load_settings()
+    return "ollama-tuning-full" if s.get("edition") == "full" else "ollama-tuning"
+
+
+def choose_edition(args, settings: dict) -> dict:
+    """Light or Full. Asked once at the first setup; the card size gives the suggestion."""
+    wanted = getattr(args, "edition", None)
+    if not wanted and config.SETTINGS_FILE.exists() and "edition" in json.loads(config.SETTINGS_FILE.read_text()):
+        return settings  # already chosen; change it later with  taxsuite edition
+    if not wanted:
+        size = config.card_size_gb()
+        suggested = config.suggested_edition(size)
+        say(f"This card holds {size:.0f} GB. Which edition?")
+        for n, (name, e) in enumerate(config.EDITIONS.items(), start=1):
+            mark = "  (suggested)" if name == suggested else ""
+            say(f"  {n}. {e['label']}{mark}")
+            say(f"     {e['about']}")
+        try:
+            answer = input(f"Type 1 or 2 and press Enter [{1 if suggested == 'light' else 2}]: ").strip()
+        except EOFError:
+            answer = ""
+        wanted = {"1": "light", "2": "full"}.get(answer, suggested)
+    settings = config.apply_edition(settings, wanted)
+    say(f"Edition: {wanted}. You can switch later with  taxsuite edition light  or  taxsuite edition full")
+    return settings
+
+
+def cmd_edition(args) -> int:
+    settings = config.load_settings()
+    if not args.name:
+        e = settings.get("edition", "light")
+        say(f"Edition: {e}. {config.EDITIONS[e]['about']}")
+        return 0
+    settings = config.apply_edition(settings, args.name)
+    config.save_settings(settings)
+    say(f"Switched to the {args.name} edition. {config.EDITIONS[args.name]['about']}")
+    if hermes.installed():
+        hermes.write_config(settings)
+    if shutil.which("ollama"):
+        subprocess.run(["sudo", "/usr/lib/taxsuite/taxsuite-helper", tuning_action(settings)])
+        for model in dict.fromkeys([settings["ollama_model"], settings["assistant_model"]]):
+            say(f"Downloading {model} (if it is not here yet)...")
+            subprocess.run(["ollama", "pull", model])
+    if args.name == "full":
+        _get_trip_map()
+    say("Applying it to the containers...")
+    stack.up()
+    return 0
+
+
+def _get_trip_map() -> None:
+    from . import trips
+    if trips.have_map():
+        return
+    try:
+        trips.download_map()
+        say("The GPS state map for trip imports is ready.")
+    except (OSError, ValueError) as exc:
+        say(f"Could not get the GPS state map now ({exc}). The IFTA page has a button for it.")
+
+
 def cmd_setup(args) -> int:
     """First-time setup. Safe to run again: it only adds what is missing."""
     total = 6
@@ -47,8 +110,8 @@ def cmd_setup(args) -> int:
         return 0
     say("OK")
 
-    step(2, total, "Creating settings, logins and TaxVault folders")
-    settings = config.load_settings()
+    step(2, total, "Choosing the edition, creating settings, logins and TaxVault folders")
+    settings = choose_edition(args, config.load_settings())
     config.save_settings(settings)
     created = config.ensure_secrets()
     docassemble.ensure_api_key()
@@ -80,7 +143,7 @@ def cmd_setup(args) -> int:
         return 1
     timer = f"taxsuite-backup@{user}.timer"
     if subprocess.run(["sudo", "systemctl", "enable", "--now", timer]).returncode == 0:
-        say("Nightly backups at 2:30 AM are on (the newest 7 are kept).")
+        say(f"Nightly backups at 2:30 AM are on (the newest {backup.keep_auto(settings)} are kept).")
     desktop = Path.home() / "Desktop"
     if desktop.is_dir() and not (desktop / "taxsuite.desktop").exists():
         shutil.copy("/usr/share/applications/taxsuite.desktop", desktop / "taxsuite.desktop")
@@ -91,8 +154,13 @@ def cmd_setup(args) -> int:
     ai = stack.ollama_status(settings)
     if ai["has_model"]:
         say(f"OK, {settings['ollama_model']} is ready.")
+    elif settings.get("edition") == "full":
+        say("The Full edition uses the AI assistant. When you are ready (it downloads about 6 GB), run:")
+        say("  taxsuite assistant-setup")
     else:
-        say("Not set up yet. That is optional for now. When you want it, run:  taxsuite ai-setup")
+        say("Not set up yet. That is optional for now. When you want it, run:  taxsuite assistant-setup")
+    if settings.get("edition") == "full":
+        _get_trip_map()
 
     say("\nAll done.")
     say(f"Open the Control Panel:  http://localhost:{settings['panel_port']}")
@@ -160,7 +228,7 @@ def cmd_assistant_setup(args) -> int:
     if not install_ollama(ask=False):
         say("Ollama did not install. Copy the last lines above and ask for help.")
         return 1
-    subprocess.run(["sudo", "/usr/lib/taxsuite/taxsuite-helper", "ollama-tuning"])
+    subprocess.run(["sudo", "/usr/lib/taxsuite/taxsuite-helper", tuning_action()])
 
     step(2, total, "Downloading the AI models (this is the slow part)")
     for model in dict.fromkeys([fast, thinker]):
@@ -206,7 +274,7 @@ def cmd_ai_setup(args) -> int:
         if subprocess.run(["sh", str(script)]).returncode != 0:
             return 1
     say("Tuning Ollama for an 8 GB Pi (one model at a time, smaller memory use)...")
-    subprocess.run(["sudo", "/usr/lib/taxsuite/taxsuite-helper", "ollama-tuning"])
+    subprocess.run(["sudo", "/usr/lib/taxsuite/taxsuite-helper", tuning_action()])
     model = settings["ollama_model"]
     say(f"Downloading the {model} model (about 1.3 GB)...")
     return subprocess.run(["ollama", "pull", model]).returncode
@@ -302,7 +370,7 @@ def cmd_memory_fix(args) -> int:
         changed = True
     if shutil.which("ollama"):
         say("Setting the local AI's memory cap...")
-        subprocess.run(["sudo", "/usr/lib/taxsuite/taxsuite-helper", "ollama-tuning"])
+        subprocess.run(["sudo", "/usr/lib/taxsuite/taxsuite-helper", tuning_action()])
     config.write_stack_env(config.load_settings())
     if changed:
         say("")
@@ -407,7 +475,12 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="taxsuite", description="Personal tax document suite")
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("setup", help="first-time setup (safe to run again)").set_defaults(func=cmd_setup)
+    p = sub.add_parser("setup", help="first-time setup (safe to run again)")
+    p.add_argument("--edition", choices=list(config.EDITIONS), help="light (64 GB card) or full (128 GB card)")
+    p.set_defaults(func=cmd_setup)
+    p = sub.add_parser("edition", help="show or switch the edition: light (64 GB card) or full (128 GB card)")
+    p.add_argument("name", nargs="?", choices=list(config.EDITIONS))
+    p.set_defaults(func=cmd_edition)
     sub.add_parser("status", help="show what is running").set_defaults(func=cmd_status)
     sub.add_parser("start", help="start the containers").set_defaults(func=lambda a: stack.up())
     sub.add_parser("stop", help="stop the containers").set_defaults(func=lambda a: stack.down())

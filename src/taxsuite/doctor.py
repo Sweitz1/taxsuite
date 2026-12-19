@@ -103,7 +103,10 @@ def checks() -> list[tuple[str, str, str]]:
     s = config.load_settings()
     user = pwd.getpwuid(os.getuid()).pw_name
 
-    add(INFO, "Tax Suite", __version__)
+    add(INFO, "Tax Suite", f"{__version__}, {s.get('edition', 'light')} edition")
+    card = config.card_size_gb()
+    if s.get("edition") == "full" and card < config.EDITIONS["full"]["min_card_gb"]:
+        add(WARN, "Edition", f"Full edition on a {card:.0f} GB card. Run  taxsuite edition light")
     add(INFO, "System", f"{_os_name()}, {platform.machine()}, Python {platform.python_version()}")
     mem = _memory_gb()
     add(OK if mem >= 7 else WARN, "Memory", f"{mem} GB" + ("" if mem >= 7 else " (8 GB recommended)"))

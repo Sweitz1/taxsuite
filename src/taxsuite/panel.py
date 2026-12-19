@@ -1398,7 +1398,7 @@ federal return. Saved in <code>{esc(perdiem.log_path(year))}</code>.</p>
                    f"<p class='{'ok' if st.get('ok') else 'bad'}'>Last nightly backup: {esc(st['when'])}"
                    f"{'' if st.get('ok') else ' failed: ' + esc(st.get('error', ''))}</p>")
         body = f"""<div class="card">{nightly}<p class="mute">Nightly backups run at 2:30 AM and keep the newest
-{backup.KEEP_AUTO}. Backups you make with the button are never removed.</p></div>
+{backup.keep_auto()}. Backups you make with the button are never removed.</p></div>
 <div class="card"><p>A backup holds TaxVault, the suite's settings and logins, and a full
 Paperless export, in one file in <code>{esc(settings["backup_dir"])}</code>. Copy that file to a USB drive.</p>
 <p>{self.button(sess, "/backup", "Make a backup now")}</p>{self.job_note("backup")}
@@ -1442,7 +1442,13 @@ TaxSuite-Restore and your current files are not touched.</p></div>"""
 
     def settings(self, sess):
         s = config.load_settings()
-        body = f"""<div class="card"><form method="post" action="/settings?year={self.year()}">{self.csrf(sess)}
+        ed = s.get("edition", "light")
+        other = "full" if ed == "light" else "light"
+        body = f"""<div class="card"><h2>Edition: {esc(config.EDITIONS[ed]["label"])}</h2>
+<p>{esc(config.EDITIONS[ed]["about"])}</p><p class="mute">To switch to {esc(config.EDITIONS[other]["label"])},
+run <code>taxsuite edition {other}</code> in the Terminal. It changes the AI models, downloads them and sets the
+memory caps. Your documents and numbers stay the same.</p></div>
+<div class="card"><form method="post" action="/settings?year={self.year()}">{self.csrf(sess)}
 <p><label><input type="checkbox" name="docassemble" {"checked" if s["docassemble"] else ""}> Run Docassemble
 (uses about 2 GB of memory)</label></p>
 <p><label><input type="checkbox" name="auto_sort" {"checked" if s.get("auto_sort", True) else ""}> Sort new receipts

@@ -66,7 +66,8 @@ class MemoryTests(unittest.TestCase):
         self.assertIn("MemoryMax=", (ROOT / "share/systemd/taxsuite-panel@.service").read_text())
         self.assertIn("MemoryMax=", (ROOT / "share/systemd/taxsuite-backup@.service").read_text())
         helper = (ROOT / "share/taxsuite-helper").read_text()
-        self.assertIn("MemoryMax=4500M", helper)
+        self.assertIn("max=4500M", helper)
+        self.assertIn("ollama-tuning-full", (ROOT / "share/sudoers-taxsuite").read_text())
         self.assertIn("memory-cgroup)", helper)
         self.assertEqual(subprocess.run(["sh", "-n", str(ROOT / "share/taxsuite-helper")]).returncode, 0)
 
@@ -308,3 +309,25 @@ class TripTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EditionTests(unittest.TestCase):
+    def test_editions(self):
+        from taxsuite import backup, hermes
+        self.assertEqual(config.suggested_edition(119.0), "full")
+        self.assertEqual(config.suggested_edition(62.5), "light")
+        full = config.apply_edition(dict(config.DEFAULTS), "full")
+        self.assertEqual((full["edition"], full["assistant_model"], full["docuseal"]), ("full", "qwen3.5:4b", True))
+        self.assertIn(full["assistant_model"], hermes.MODELS)
+        self.assertIn(full["ollama_model"], hermes.MODELS)
+        self.assertEqual(backup.keep_auto(full), 14)
+        self.assertEqual(backup.keep_auto(config.apply_edition(full, "light")), 7)
+        self.assertFalse(full["docassemble"])  # still off: 8 GB of memory either way
+        with self.assertRaises(ValueError):
+            config.apply_edition(full, "huge")
+
+    def test_setup_flag_skips_the_question(self):
+        from taxsuite import cli
+        s = cli.choose_edition(type("A", (), {"edition": "full"})(), dict(config.DEFAULTS))
+        self.assertEqual(s["edition"], "full")
+        self.assertEqual(cli.tuning_action(s), "ollama-tuning-full")

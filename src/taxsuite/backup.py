@@ -23,7 +23,12 @@ def paperless_export() -> bool:
 
 
 AUTO_PREFIX = "taxsuite-auto_"
-KEEP_AUTO = 7
+KEEP_AUTO = 7  # Light edition; the Full edition keeps 14 (config.EDITIONS)
+
+
+def keep_auto(settings: dict | None = None) -> int:
+    s = settings or config.load_settings()
+    return config.EDITIONS.get(s.get("edition", "light"), config.EDITIONS["light"])["keep_auto"]
 STATUS = config.DATA_DIR / "last-auto-backup.json"
 
 
@@ -85,7 +90,7 @@ def auto_backup() -> dict:
         exported = paperless_export()
         made = create(auto=True, exported=exported)
         usb = restic.nightly(settings) if restic.configured(settings) else None
-        keep = KEEP_AUTO_WITH_USB if usb and usb.get("ok") else KEEP_AUTO
+        keep = KEEP_AUTO_WITH_USB if usb and usb.get("ok") else keep_auto(settings)
         dest = Path(made["file"]).parent
         autos = sorted(dest.glob(AUTO_PREFIX + "*.tar.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
         for old in autos[keep:]:

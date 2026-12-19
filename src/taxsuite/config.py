@@ -72,8 +72,43 @@ DEFAULTS = {
     "ntfy_server": "https://ntfy.sh",
     "ntfy_topic": "",
     "panel_port": 8800,
-    "people": [],  # family members whose documents are kept here, e.g. ["Albert", "Mary"]
+    "people": [],
+    "edition": "light",                  # "light" (64 GB card) or "full" (128 GB card or bigger)  # family members whose documents are kept here, e.g. ["Albert", "Mary"]
 }
+
+
+# The two editions. Same program; Full turns on more and uses bigger AI models.
+# The Pi still has 8 GB of memory either way, so Docassemble stays off by default in both.
+EDITIONS = {
+    "light": {"label": "Light: for a 64 GB card", "min_card_gb": 32, "keep_auto": 7,
+              "settings": {"ollama_model": "llama3.2:1b", "assistant_model": "lfm3:1.7b", "docuseal": False},
+              "about": "Small, fast AI models (about 3 GB). Signing (DocuSeal) off. 7 nightly backups kept."},
+    "full": {"label": "Full: for a 128 GB card or bigger", "min_card_gb": 100, "keep_auto": 14,
+             "settings": {"ollama_model": "llama3.2:3b", "assistant_model": "qwen3.5:4b", "docuseal": True},
+             "about": "Bigger, smarter AI models (about 6 GB; slower answers), signing (DocuSeal) on, "
+                      "the GPS state map ready, 14 nightly backups kept."},
+}
+
+
+def apply_edition(settings: dict, name: str) -> dict:
+    """Set the edition and its defaults. Returns the changed settings (not saved)."""
+    if name not in EDITIONS:
+        raise ValueError(f"Unknown edition {name!r}: use light or full.")
+    settings = dict(settings)
+    settings["edition"] = name
+    settings.update(EDITIONS[name]["settings"])
+    return settings
+
+
+def card_size_gb(path: str = "/") -> float:
+    """The size of the card (or disk) the system runs from."""
+    import shutil as _sh
+    return round(_sh.disk_usage(path).total / 1e9, 1)
+
+
+def suggested_edition(size_gb: float | None = None) -> str:
+    size_gb = card_size_gb() if size_gb is None else size_gb
+    return "full" if size_gb >= EDITIONS["full"]["min_card_gb"] else "light"
 
 
 def _private_write(path: Path, text: str) -> None:
