@@ -3,6 +3,7 @@
 Python standard library only. Runs as the owner (systemd unit taxsuite-panel@<user>).
 """
 
+import datetime
 import email.parser
 import email.policy
 import html
@@ -16,7 +17,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, backup, config, extract, ledger, paperless, stack, summary, vault
+from . import __version__, backup, config, extract, insights, ledger, paperless, stack, summary, vault
 
 SESSION_HOURS = 12
 MAX_UPLOAD = 60 * 1024 * 1024
@@ -26,7 +27,7 @@ JOBS: dict[str, dict] = {}
 LOCK = threading.Lock()
 
 NAV = [("/", "Home"), ("/documents", "Documents"), ("/checklist", "Checklist"),
-       ("/review", "Review queue"), ("/income", "Income"), ("/deductions", "Deductions"), ("/ledger", "Ledger"), ("/summary", "Summary"), ("/backups", "Backups"), ("/settings", "Settings")]
+       ("/review", "Review queue"), ("/income", "Income"), ("/deductions", "Deductions"), ("/ledger", "Ledger"), ("/mileage", "Mileage"), ("/summary", "Summary"), ("/backups", "Backups"), ("/settings", "Settings")]
 
 CSS = """
 :root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--mute:#5b6476;--line:#dfe3ea;--accent:#1f5fbf;
@@ -168,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect("/login")
         routes = {"/": self.home, "/documents": self.documents, "/checklist": self.checklist,
                   "/review": self.review, "/income": self.income, "/deductions": self.deductions,
-                  "/ledger": self.ledger, "/summary": self.summary, "/summary.pdf": self.summary_pdf, "/backups": self.backups, "/settings": self.settings}
+                  "/ledger": self.ledger, "/mileage": self.mileage, "/summary": self.summary, "/summary.pdf": self.summary_pdf, "/backups": self.backups, "/settings": self.settings}
         if path in routes:
             return routes[path](sess)
         self.send("<h1>Not found</h1>", 404)
@@ -190,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
                    "/sync": self.act_sync, "/checklist": self.act_checklist, "/review": self.act_review,
                    "/backup": self.act_backup, "/settings": self.act_settings,
                    "/paperless-setup": self.act_paperless_setup, "/read-numbers": self.act_read,
-                   "/by-hand": self.act_by_hand, "/ledger": self.act_ledger, "/summary": self.act_summary}
+                   "/by-hand": self.act_by_hand, "/mileage": self.act_mileage, "/ledger": self.act_ledger, "/summary": self.act_summary}
         if path in actions:
             return actions[path](form, sess)
         self.send("<h1>Not found</h1>", 404)
@@ -279,7 +280,14 @@ on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></
         year = self.year()
         counts = vault.summary(year) if (config.vault_path() / str(year)).exists() else []
         total = sum(r["count"] for r in counts)
-        body = f"""<div class="card"><h2>Health</h2><table><tr><th>Part</th><th>State</th><th></th></tr>
+        notes = insights.missing_documents(year)
+        season = insights.season_reminder()
+        alerts = ""
+        if season or notes:
+            items = "".join(f"<li>{esc(n)}</li>" for n in notes[:12])
+            alerts = (f'<div class="card"><h2>Reminders</h2>{f"<p>{esc(season)}</p>" if season else ""}'
+                      f'{f"<ul>{items}</ul>" if items else ""}</div>')
+        body = alerts + f"""<div class="card"><h2>Health</h2><table><tr><th>Part</th><th>State</th><th></th></tr>
 {svc("paperless", "Paperless (documents)", 8000)}{svc("broker", "Paperless broker", None)}
 {svc("docassemble", "Docassemble (interviews)", 8080)}
 <tr><td>Local AI (Ollama)</td><td>{ai_html}</td><td></td></tr>
@@ -392,6 +400,26 @@ blurry scans. Check every amount.</p></div>"""
         return (f'<table><tr><th>Form</th><th>Box</th><th style="text-align:right">Total</th></tr>'
                 f'{rows or "<tr><td colspan=3 class=mute>No approved amounts yet.</td></tr>"}</table>')
 
+    def compare_table(self, year: int, kind: str) -> str:
+        rows = insights.compare(year, kind)
+        if not rows:
+            return ""
+        def cell(v):
+            return f"{v:,.2f}" if v is not None else "<span class=mute>none</span>"
+        def change(r):
+            if r["change"] is None:
+                return "<td></td>"
+            cls = "warn" if abs(r["change"]) >= 25 else "mute"
+            return f"<td style='text-align:right' class='{cls}'>{r['change']:+d}%</td>"
+        body = "".join(
+            f"<tr><td>{esc(r['form'])}</td><td>{esc(r['field'])}</td>"
+            f"<td style='text-align:right'>{cell(r['last'])}</td><td style='text-align:right'>{cell(r['this'])}</td>"
+            f"{change(r)}</tr>" for r in rows)
+        return (f'<div class="card"><h2>Compared with {year - 1}</h2><table><tr><th>Form</th><th>Box</th>'
+                f'<th style="text-align:right">{year - 1}</th><th style="text-align:right">{year}</th>'
+                f'<th style="text-align:right">Change</th></tr>{body}</table><p class="mute">Changes of 25% or more'
+                ' are marked. They are often fine, but worth a second look.</p></div>')
+
     def pending_note(self, year: int) -> str:
         pending = sum(1 for i in self.queue(year) if i.get("status") == "pending")
         return (f'<p class="warn">{pending} amounts still wait in the <a href="/review?year={year}">review queue</a>'
@@ -402,6 +430,7 @@ blurry scans. Check every amount.</p></div>"""
         options = "".join(f"<option>{esc(c)}</option>" for c in extract.HAND_CATEGORIES)
         body = f"""<div class="card">{self.pending_note(year)}{self.totals_table(sess, extract.income_summary(year, "deduction"))}
 <p class="mute">1098 and 1098-T amounts come from the review queue. Add receipts and gifts below.</p></div>
+{self.compare_table(year, "deduction")}
 <div class="card"><h2>Add an amount by hand</h2><form method="post" action="/by-hand?year={year}">{self.csrf(sess)}
 <p><select name="category">{options}</select> <input name="description" placeholder="What it was, e.g. Red Cross gift"
 size="28"> <input name="amount" placeholder="0.00" size="10" inputmode="decimal"> <button>Add</button></p></form>
@@ -467,8 +496,31 @@ to CSV</b>, pick all accounts and the dates of {year}, then add the file here.</
         body = f"""<div class="card">{wait}<table><tr><th>Form</th><th>Box</th><th style="text-align:right">
 Total</th></tr>{rows or "<tr><td colspan=3 class='mute'>No approved amounts yet.</td></tr>"}</table>
 <p class="mute">Totals of the amounts you approved, added up across documents. This is a worksheet for
-entering your return, not a tax calculation.</p></div>"""
+entering your return, not a tax calculation.</p></div>{self.compare_table(year, "income")}"""
         self.page("Income", body, sess)
+
+    def mileage(self, sess):
+        year = self.year()
+        trips = [t for t in insights.load_mileage(year) if not t.get("removed")]
+        rows = "".join(
+            f"<tr><td>{esc(t['date'])}</td><td>{esc(t['purpose'])}</td><td>{esc(t['trip'])}</td>"
+            f"<td style='text-align:right'>{esc(t['miles'])}</td><td>"
+            f"{self.button(sess, '/mileage', 'Remove', {'do': 'remove', 'id': t['id']}, plain=True)}</td></tr>"
+            for t in reversed(trips))
+        totals = "".join(f"<tr><td>{esc(k)}</td><td style='text-align:right'><b>{v:,.1f}</b></td></tr>"
+                         for k, v in insights.mileage_totals(year).items() if v)
+        options = "".join(f"<option>{esc(p)}</option>" for p in insights.MILEAGE_PURPOSES)
+        default_day = datetime.date.today().isoformat() if datetime.date.today().year == year else f"{year}-01-01"
+        body = f"""<div class="card"><h2>Add a trip</h2><form method="post" action="/mileage?year={year}">
+{self.csrf(sess)}<p><input type="date" name="date" value="{default_day}"> <select name="purpose">{options}</select>
+<input name="trip" placeholder="Where and why, e.g. Client visit, Albany" size="30">
+<input name="miles" placeholder="Miles" size="7" inputmode="decimal"> <button>Add</button></p></form>
+<p class="mute">Saved as a spreadsheet file: <code>{esc(insights.mileage_path(year))}</code></p></div>
+<div class="card"><h2>Total miles</h2><table>{totals or "<tr><td class=mute>No trips yet.</td></tr>"}</table>
+<p class="mute">Miles only. Look up the IRS rate for {year} when you file.</p></div>
+<div class="card"><h2>Trips</h2><table><tr><th>Date</th><th>Purpose</th><th>Trip</th><th style="text-align:right">
+Miles</th><th></th></tr>{rows or "<tr><td colspan=5 class=mute>None yet.</td></tr>"}</table></div>"""
+        self.page("Mileage", body, sess)
 
     def backups(self, sess):
         settings = config.load_settings()
@@ -477,7 +529,10 @@ entering your return, not a tax calculation.</p></div>"""
         body = f"""<div class="card"><p>A backup holds TaxVault, the suite's settings and logins, and a full
 Paperless export, in one file in <code>{esc(settings["backup_dir"])}</code>. Copy that file to a USB drive.</p>
 <p>{self.button(sess, "/backup", "Make a backup now")}</p>{self.job_note("backup")}
-<table><tr><th>File</th><th>Size</th><th>Made</th></tr>{rows}</table></div>"""
+<table><tr><th>File</th><th>Size</th><th>Made</th></tr>{rows}</table></div>
+<div class="card"><h2>Encrypted copy on a USB drive</h2><p>Plug in the drive, then in the Terminal run:</p>
+<pre>taxsuite backup-usb</pre><p>It makes a backup and asks you for a passphrase to lock the USB copy. Save that
+passphrase in KeePassXC. Drives found now: {esc(", ".join(backup.usb_drives()) or "none")}</p></div>"""
         self.page("Backups", body, sess)
 
     def settings(self, sess):
@@ -575,6 +630,16 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
                 msg = extract.add_by_hand(year, form.get("category", ""), form.get("description", "").strip(),
                                           form.get("amount", ""))
         self.redirect(f"/deductions?year={year}", msg)
+
+    def act_mileage(self, form, sess):
+        year = self.year()
+        with LOCK:
+            if form.get("do") == "remove":
+                msg = insights.remove_trip(year, form.get("id", ""))
+            else:
+                msg = insights.add_trip(year, form.get("date", ""), form.get("purpose", ""),
+                                        form.get("trip", ""), form.get("miles", ""))
+        self.redirect(f"/mileage?year={year}", msg)
 
     def act_ledger(self, form, sess):
         year = self.year()

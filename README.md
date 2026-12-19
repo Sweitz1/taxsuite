@@ -13,7 +13,7 @@ This repository holds code only. Never add tax documents, logins or backups to i
 
 | Package | What it does |
 |---|---|
-| `taxsuite-stack` | Pulls in Docker, Docker Compose, Tesseract OCR, LibreOffice Calc and Writer, jq, curl, Python. Recommends GnuCash, Document Scanner, KeePassXC, ufw. Installs no files itself. |
+| `taxsuite-stack` | Pulls in Docker, Docker Compose, Tesseract OCR, LibreOffice Calc and Writer, GnuPG, jq, curl, Python. Recommends GnuCash, Document Scanner, KeePassXC, ufw. Installs no files itself. |
 | `taxsuite` | The `taxsuite` command, the Control Panel service, the container setup and a menu icon. |
 
 Pinned container versions (they change only when you install a newer `taxsuite` package):
@@ -46,7 +46,7 @@ It asks for your password (nothing shows while you type) and ends back at the pr
 with no red `E:` lines.
 
 **2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_0.3.0_all.deb` and `taxsuite_0.3.0_all.deb`.
+`taxsuite-stack_0.4.0_all.deb` and `taxsuite_0.4.0_all.deb`.
 
 **3. Go to the Downloads folder.**
 
@@ -58,7 +58,7 @@ cd ~/Downloads
 a few minutes.
 
 ```
-sudo apt install ./taxsuite-stack_0.3.0_all.deb ./taxsuite_0.3.0_all.deb
+sudo apt install ./taxsuite-stack_0.4.0_all.deb ./taxsuite_0.4.0_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -145,6 +145,17 @@ Nothing is used before you approve it.
 - **Summary**: one page with approved income, deductions, ledger totals, the checklist and
   document counts. **Make the summary PDF** saves it in 08-Workpapers.
 
+## Reminders, comparison, mileage and USB backups
+
+- **Home** lists documents that came last year but not yet this year (by form and payer name),
+  folders that are empty this year, and seasonal reminders.
+- **Income** and **Deductions** compare this year's approved totals with last year's and mark
+  changes of 25% or more.
+- **Mileage** keeps a trip log per year as a spreadsheet file in 03-Receipts/Vehicle-Mileage.
+- **USB backup**: plug in a USB drive and run `taxsuite backup-usb`. It makes a backup and
+  writes an encrypted copy (AES-256, with a passphrase you choose) to the drive. Save the
+  passphrase in KeePassXC; without it the copy cannot be opened.
+
 ## Commands
 
 | Command | What it does |
@@ -158,6 +169,7 @@ Nothing is used before you approve it.
 | `taxsuite read-numbers` | Reads W-2/1099 amounts into the review queue |
 | `taxsuite summary 2025` | Makes the year's summary page and PDF |
 | `taxsuite backup [folder]` | Makes one backup file and checks it |
+| `taxsuite backup-usb [drive]` | Makes a backup and an encrypted copy on a USB drive |
 | `taxsuite reset-panel-password` | Makes a new Control Panel password |
 
 ## Building the packages
@@ -169,5 +181,5 @@ python3 -m unittest discover -s tests       # runs the tests
 
 ## Not done yet
 
-1099-B reading, AI receipt categories, year-over-year comparison, missing-document alerts, the Docassemble checklist interview, Hermes, and the panel's admin
+1099-B reading, AI receipt categories, the Docassemble checklist interview, Hermes, and the panel's admin
 helper for power and service actions.

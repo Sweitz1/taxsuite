@@ -174,6 +174,27 @@ def main(argv=None) -> int:
     p.add_argument("dest", nargs="?", help="folder to write it to (default ~/TaxSuite-Backups)")
     p.set_defaults(func=lambda a: say(str(backup.create(a.dest))) or 0)
 
+    def usb(a):
+        drives = backup.usb_drives()
+        dest = a.drive or (drives[0] if len(drives) == 1 else None)
+        if not dest:
+            say("Plug in one USB drive, or name it:  taxsuite backup-usb /media/<you>/<drive>")
+            say("Drives found: " + (", ".join(drives) or "none"))
+            return 1
+        say("Making the backup...")
+        made = backup.create()
+        say(f"Made {made['file']}. Now type a passphrase for the USB copy (twice).")
+        say("Save the passphrase in KeePassXC. Without it the USB copy cannot be opened.")
+        try:
+            say("Encrypted copy saved: " + backup.encrypt_copy(made["file"], dest))
+        except RuntimeError as exc:
+            say(str(exc))
+            return 1
+        return 0
+    p = sub.add_parser("backup-usb", help="make a backup and an encrypted copy on a USB drive")
+    p.add_argument("drive", nargs="?", help="the drive's folder, e.g. /media/you/USB")
+    p.set_defaults(func=usb)
+
     def reset(a):
         config.reset_panel_password()
         say("New panel password saved. See it with:  taxsuite logins")

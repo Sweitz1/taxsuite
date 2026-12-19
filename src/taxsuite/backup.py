@@ -4,6 +4,9 @@ A backup is checked by reading it back after it is written. Old backups are neve
 """
 
 import datetime
+import getpass
+import shutil
+import subprocess
 import os
 import tarfile
 from pathlib import Path
@@ -53,3 +56,27 @@ def list_backups() -> list[dict]:
     return [{"name": p.name, "size_mb": round(p.stat().st_size / 1e6, 1),
              "when": datetime.datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M")}
             for p in sorted(dest.glob("taxsuite-backup_*.tar.gz"), reverse=True)]
+
+
+def usb_drives() -> list[str]:
+    """Drives the desktop mounted for this user, e.g. /media/albert/USB."""
+    roots = [Path("/media") / getpass.getuser(), Path("/run/media") / getpass.getuser()]
+    return [str(p) for root in roots if root.is_dir() for p in sorted(root.iterdir()) if p.is_dir()]
+
+
+def encrypt_copy(backup_file: str, dest_dir: str) -> str:
+    """Write an encrypted copy (AES-256, a passphrase you type) to dest_dir. gpg asks for it."""
+    if not shutil.which("gpg"):
+        raise RuntimeError("gpg is not installed (package gnupg).")
+    src = Path(backup_file)
+    dest = Path(dest_dir).expanduser()
+    if not dest.is_dir():
+        raise RuntimeError(f"{dest} is not a folder. Is the USB drive plugged in?")
+    target = dest / (src.name + ".gpg")
+    if target.exists():
+        raise RuntimeError(f"{target} already exists; nothing was overwritten.")
+    proc = subprocess.run(["gpg", "--symmetric", "--cipher-algo", "AES256", "--no-symkey-cache",
+                           "--output", str(target), str(src)])
+    if proc.returncode != 0 or not target.exists() or target.stat().st_size == 0:
+        raise RuntimeError("gpg did not finish, so there is no encrypted copy.")
+    return str(target)
