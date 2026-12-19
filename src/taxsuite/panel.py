@@ -33,6 +33,30 @@ NAV2 = [("/mileage", "Travel"), ("/ifta", "IFTA / IRP"), ("/trucks", "Form 2290"
         ("/farm", "Farm"), ("/renewals", "Renewals"), ("/keep", "Keep or shred"), ("/ready", "Ready to file"),
         ("/signing", "Signing"), ("/backups", "Backups"), ("/settings", "Settings")]
 
+NAV_SIMPLE = [("/", "Home"), ("/documents", "Add papers"), ("/review", "Check numbers"), ("/income", "My totals"),
+              ("/ready", "Ready to file"), ("/more", "More")]
+MORE = [
+    ("Papers and numbers", [("/documents", "Documents", "Add papers and see them by category"),
+                            ("/capture", "Phone camera", "Snap a receipt with your phone"),
+                            ("/checklist", "Checklist", "Which papers you still need this year"),
+                            ("/review", "Check numbers", "Amounts read from your forms, waiting for you"),
+                            ("/deductions", "Deductions", "Receipts and amounts you typed in"),
+                            ("/ledger", "Ledger", "Totals from GnuCash"),
+                            ("/summary", "Summary", "One page of everything you approved")]),
+    ("Trucking", [("/mileage", "Travel", "Mileage, days away and per diem"),
+                  ("/ifta", "IFTA / IRP", "Miles and fuel by state"),
+                  ("/trucks", "Form 2290", "Heavy truck tax, per truck"),
+                  ("/equipment", "Equipment", "Trucks, trailers and repairs")]),
+    ("Farm", [("/farm", "Farm", "Animals, crops and the farm log"),
+              ("/equipment", "Equipment", "Tractors and repairs")]),
+    ("Family and records", [("/renewals", "Renewals", "CDL, plates, insurance and other due dates"),
+                            ("/signing", "Signing", "Sign papers on this computer"),
+                            ("/keep", "Keep or shred", "How long to keep each year")]),
+    ("This computer", [("/backups", "Backups", "Copies of everything, and USB copies"),
+                       ("/settings", "Settings", "Family names, switches and the AI")]),
+]
+MORE_PATHS = {href for _, items in MORE for href, _, _ in items} - {h for h, _ in NAV_SIMPLE}
+
 DEMO_BANNER = ('<div class="flash"><b>Demo.</b> Every name, company and amount here is made up. '
                'Your real Tax Suite is not touched.</div>')
 
@@ -60,6 +84,13 @@ border-radius:6px;background:var(--bg);color:var(--ink)}form.inline{display:inli
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1rem}
 .flash{padding:.6rem 1rem;border-radius:8px;margin-bottom:1rem;border:1px solid var(--line);background:var(--card)}
 details summary{cursor:pointer}code{font-size:.9em}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1rem;margin-bottom:1rem}
+.step{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1rem 1.2rem;
+text-decoration:none;color:var(--ink);display:block}.step:hover{border-color:var(--accent)}
+.step .n{display:inline-block;width:1.8rem;height:1.8rem;border-radius:50%;background:var(--accent);color:#fff;
+text-align:center;line-height:1.8rem;font-weight:700;margin-right:.4rem}.step b{font-size:1.15rem}
+.step p{margin:.5rem 0 0;color:var(--mute)}.step .big{font-size:1.6rem;color:var(--ink);font-weight:700}
+.more a{font-weight:600}
 """
 
 
@@ -132,14 +163,20 @@ class Handler(BaseHTTPRequestHandler):
     def page(self, title: str, body: str, sess: dict) -> None:
         path = urllib.parse.urlsplit(self.path).path
         year = self.year()
-        nav = "".join(f'<a href="{href}?year={year}" class="{"on" if href == path else ""}">{label}</a>'
-                      for href, label in NAV)
-        nav2 = "".join(f'<a href="{href}?year={year}" class="{"on" if href == path else ""}">{label}</a>'
-                       for href, label in NAV2)
+        if config.load_settings().get("all_menus"):
+            nav = "".join(f'<a href="{href}?year={year}" class="{"on" if href == path else ""}">{label}</a>'
+                          for href, label in NAV)
+            nav2 = "".join(f'<a href="{href}?year={year}" class="{"on" if href == path else ""}">{label}</a>'
+                           for href, label in NAV2)
+        else:
+            on = "/more" if path in MORE_PATHS else path
+            nav = "".join(f'<a href="{href}?year={year}" class="{"on" if href == on else ""}">{label}</a>'
+                          for href, label in NAV_SIMPLE)
+            nav2 = ""
         years = sorted(set(vault.years()) | {year, vault.current_tax_year()}, reverse=True)
         picker = (f'<form method="get" action="{esc(path)}" class="inline"><select name="year">'
                   + "".join(f'<option {"selected" if y == year else ""}>{y}</option>' for y in years)
-                  + '</select> <button class="plain">Tax year</button></form>')
+                  + '</select> <button class="plain">Show year</button></form>')
         flash = sess.pop("flash", None)
         flash_html = f'<div class="flash">{esc(flash)}</div>' if flash else ""
         self.send(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -184,7 +221,7 @@ class Handler(BaseHTTPRequestHandler):
                   "/review": self.review, "/income": self.income, "/deductions": self.deductions,
                   "/ledger": self.ledger, "/mileage": self.mileage, "/ifta": self.ifta_page, "/trucks": self.trucks_page, "/farm": self.farm_page, "/renewals": self.renewals_page,
                   "/keep": self.keep_page,
-                  "/equipment": self.equipment_page, "/capture": self.capture_page, "/ready": self.ready_page, "/signing": self.signing_page, "/summary": self.summary, "/summary.pdf": self.summary_pdf, "/backups": self.backups, "/settings": self.settings}
+                  "/equipment": self.equipment_page, "/more": self.more_page, "/capture": self.capture_page, "/ready": self.ready_page, "/signing": self.signing_page, "/summary": self.summary, "/summary.pdf": self.summary_pdf, "/backups": self.backups, "/settings": self.settings}
         if path in routes:
             return routes[path](sess)
         self.send("<h1>Not found</h1>", 404)
@@ -310,20 +347,40 @@ on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></
             items = "".join(f"<li>{esc(n)}</li>" for n in notes[:12])
             alerts = (f'<div class="card"><h2>Reminders</h2>{f"<p>{esc(season)}</p>" if season else ""}'
                       f'{f"<ul>{items}</ul>" if items else ""}</div>')
-        body = alerts + f"""<div class="card"><h2>Health</h2><table><tr><th>Part</th><th>State</th><th></th></tr>
+        pending = len([i for i in self.queue(year) if i.get("status") == "pending"])
+        problems = []
+        for name, label in (("paperless", "The document reader (Paperless)"), ("broker", "Paperless's helper")):
+            r = by_service.get(name)
+            if not config.DEMO and (not r or r["state"] != "running"):
+                problems.append(f"{label} is not running.")
+        if free <= 3:
+            problems.append(f"The disk is almost full ({free} GB free).")
+        if config.DEMO:
+            health_line = '<p class="mute">This is the demo, so nothing is running in the background.</p>'
+        elif problems:
+            health_line = ('<p class="bad"><b>Needs attention:</b> ' + " ".join(esc(p) for p in problems) + "</p>"
+                           f'<p>{self.button(sess, "/stack", "Start everything", {"do": "up"})}</p>{self.job_note("stack")}'
+                           '<p class="mute">If it is still not running after 5 minutes, run <code>taxsuite doctor</code>.</p>')
+        else:
+            health_line = '<p class="ok"><b>&#10003; Everything is running.</b></p>'
+        steps = f"""<div class="steps">
+<a class="step" href="/documents?year={year}"><span class="n">1</span><b>Add papers</b>
+<p><span class="big">{total}</span> papers for {year}</p><p>Scan, upload or snap a photo.</p></a>
+<a class="step" href="/review?year={year}"><span class="n">2</span><b>Check numbers</b>
+<p><span class="big {"warn" if pending else ""}">{pending}</span> waiting for you</p><p>Compare each amount with the paper.</p></a>
+<a class="step" href="/income?year={year}"><span class="n">3</span><b>See my totals</b>
+<p>Checklist: {self.checklist_progress(year)}</p><p>Income, deductions and last year side by side.</p></a>
+<a class="step" href="/ready?year={year}"><span class="n">4</span><b>Get ready to file</b>
+<p>One packet for your tax preparer.</p><p>Plus links and due dates.</p></a></div>"""
+        body = steps + alerts + f"""<div class="card"><h2>Is everything working?</h2>{health_line}
+<details><summary>Details</summary><table><tr><th>Part</th><th>State</th><th></th></tr>
 {svc("paperless", "Paperless (documents)", 8000)}{svc("broker", "Paperless broker", None)}
 {svc("docassemble", "Docassemble (interviews)", 8080)}
 {svc("docuseal", "DocuSeal (signing)", 3000)}
 <tr><td>Local AI (Ollama)</td><td>{ai_html}</td><td></td></tr>
 <tr><td>Free disk space</td><td class="{free_cls}">{free} GB</td><td></td></tr></table>
 <p>{self.button(sess, "/stack", "Start everything", {"do": "up"})}
-{self.button(sess, "/stack", "Stop containers", {"do": "down"}, plain=True)}</p>{self.job_note("stack")}</div>
-<div class="grid"><div class="card"><h2>{year} documents</h2><p style="font-size:2rem;margin:0">{total}</p>
-<p><a href="/documents?year={year}">See them by category</a></p></div>
-<div class="card"><h2>Checklist</h2><p>{self.checklist_progress(year)}</p>
-<p><a href="/checklist?year={year}">Open the checklist</a></p></div>
-<div class="card"><h2>Review queue</h2><p>{len([i for i in self.queue(year) if i.get("status") == "pending"])} numbers waiting</p>
-<p><a href="/review?year={year}">Review them</a></p></div></div>"""
+{self.button(sess, "/stack", "Stop containers", {"do": "down"}, plain=True)}</p>{self.job_note("stack")}</details></div>"""
         self.page("Home", body, sess)
 
     def backup_warning(self) -> list[str]:
@@ -901,6 +958,15 @@ income is from farming, there is a single January payment instead. Check state d
 <table><tr><th>Date</th><th>To</th><th>Quarter</th><th style="text-align:right">Amount</th><th>Confirmation</th><th></th></tr>
 {rows or "<tr><td colspan=6 class=mute>None recorded.</td></tr>"}</table></div>"""
 
+    def more_page(self, sess):
+        year = self.year()
+        cards = "".join(
+            f'<div class="card more"><h2>{esc(group)}</h2>'
+            + "".join(f'<p><a href="{href}?year={year}">{esc(name)}</a><br><span class="mute">{esc(desc)}</span></p>'
+                      for href, name, desc in items) + "</div>"
+            for group, items in MORE)
+        self.page("More", f'<div class="grid">{cards}</div>', sess)
+
     def capture_page(self, sess):
         body = f"""<div class="card" style="text-align:center"><form method="post" action="/capture?year={self.year()}"
 enctype="multipart/form-data">{self.csrf(sess)}<p><label class="btn" style="font-size:1.3rem;padding:1rem 1.5rem;display:block">
@@ -1094,6 +1160,8 @@ passphrase in KeePassXC. Drives found now: {esc(", ".join(backup.usb_drives()) o
         body = f"""<div class="card"><form method="post" action="/settings?year={self.year()}">{self.csrf(sess)}
 <p><label><input type="checkbox" name="docassemble" {"checked" if s["docassemble"] else ""}> Run Docassemble
 (uses about 2 GB of memory)</label></p>
+<p><label><input type="checkbox" name="all_menus" {"checked" if s.get("all_menus") else ""}> Show every page in the
+menu (instead of the short menu with More)</label></p>
 <p><label><input type="checkbox" name="docuseal" {"checked" if s["docuseal"] else ""}> Run DocuSeal for signing
 documents (uses about 300 MB of memory)</label></p>
 <p><label>Time zone<br><input name="timezone" value="{esc(s["timezone"])}"></label></p>
@@ -1410,6 +1478,7 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
         s = config.load_settings()
         s["docassemble"] = form.get("docassemble") == "on"
         s["docuseal"] = form.get("docuseal") == "on"
+        s["all_menus"] = form.get("all_menus") == "on"
         tz = form.get("timezone", "").strip()
         if re.fullmatch(r"[A-Za-z_]+(/[A-Za-z_+-]+)*", tz):
             s["timezone"] = tz

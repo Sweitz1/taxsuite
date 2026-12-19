@@ -2,7 +2,8 @@
 Type=Application
 Name=Tax Suite
 Comment=Open the Tax Suite Control Panel
-Exec=xdg-open http://localhost:8800
+Exec=taxsuite open
+StartupWMClass=TaxSuite
 Icon=taxsuite
 Terminal=false
 Categories=Office;Finance;

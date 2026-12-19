@@ -17,11 +17,12 @@ import datetime
 import hashlib
 import html
 import io
+import json
 import shutil
 import zipfile
 from pathlib import Path
 
-from . import config, extract, family, filing, ifta, insights, ledger, summary
+from . import config, extract, family, filing, ifta, insights, ledger, paperless, summary
 
 SECTIONS = [
     ("01-Income", "Income forms"),
@@ -50,7 +51,7 @@ def collect(year: int) -> list[dict]:
             continue
         for path in sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in DOC_TYPES):
             rel = path.relative_to(vault)
-            docs.append({"path": path, "section": title, "rel": str(rel),
+            docs.append({"path": path, "section": title, "rel": str(rel), "folder": path.parent.name,
                          "label": f"{path.parent.name} - {path.stem}" if path.parent != folder else path.stem})
     return docs
 
@@ -99,6 +100,35 @@ def spreadsheets(year: int) -> dict[str, bytes]:
                 name = "-".join(path.relative_to(vault).parts)
                 files.setdefault(name, path.read_bytes())
     return files
+
+
+DETAIL_FIELDS = ["file", "section", "folder", "paperless_id", "title", "type", "tax_year", "payer", "people",
+                 "tags", "date", "added", "pages", "original_name", "size_bytes", "sha256"]
+
+
+def add_details(year: int, docs: list[dict]) -> str | None:
+    """Attach Paperless's details (type, tax year, payer, people, tags, dates) to each document."""
+    try:
+        known = paperless.document_details(year)
+        note = None
+    except paperless.PaperlessError as exc:
+        known, note = {}, f"Paperless details were not added ({exc})."
+    for d in docs:
+        data = d["path"].read_bytes()
+        info = known.get(hashlib.md5(data).hexdigest(), {})
+        d["details"] = {
+            "file": f"original-documents/{d['rel']}", "section": d["section"], "folder": d["folder"],
+            "paperless_id": info.get("paperless_id", ""), "title": info.get("title") or d["path"].stem,
+            "type": info.get("type") or d["folder"].replace("-", " "),
+            "tax_year": info.get("tax_year") or (int(d["rel"].split("/")[0]) if d["rel"].split("/")[0].isdigit() else ""),
+            "payer": info.get("payer", ""), "people": ", ".join(info.get("people", [])),
+            "tags": ", ".join(info.get("tags", [])), "date": info.get("date", ""), "added": info.get("added", ""),
+            "pages": info.get("pages") or "", "original_name": info.get("original_name", ""),
+            "size_bytes": len(data), "sha256": _sha(data)}
+        if info:
+            who = f" ({d['details']['people']})" if d["details"]["people"] else ""
+            d["label"] = f"{d['details']['type']} - {d['details']['title']}{who}"
+    return note
 
 
 def _to_pdf(doc: dict):
@@ -174,6 +204,7 @@ def build(year: int) -> dict:
     work = dest / ".packet-work"
     work.mkdir(parents=True, exist_ok=True)
     docs = collect(year)
+    detail_note = add_details(year, docs)
     sheets = spreadsheets(year)
     readers, skipped = {}, {}
     for d in docs:
@@ -186,7 +217,7 @@ def build(year: int) -> dict:
     cover.write_text(cover_html(year, docs, sorted(sheets), skipped))
     cover_pdf, cover_err = summary.html_to_pdf(cover)
     packet = summary.make_packet(year)
-    notes = [x for x in (cover_err, packet["error"]) if x]
+    notes = [x for x in (cover_err, packet["error"], detail_note) if x]
 
     pdf_bytes = None
     if PdfWriter is not None:
@@ -206,7 +237,9 @@ def build(year: int) -> dict:
             start = len(writer.pages)
             writer.append(reader, import_outline=False)
             writer.add_outline_item(d["label"], start, parent=parents[d["section"]])
-        writer.add_metadata({"/Title": f"Tax year {year} papers for review", "/Producer": "Tax Suite"})
+        writer.add_metadata({"/Title": f"Tax year {year} papers for review", "/Producer": "Tax Suite",
+                             "/Creator": "Tax Suite", "/Subject": f"Tax year {year}: summary and source documents",
+                             "/Keywords": ", ".join(sorted({d["details"]["type"] for d in docs} | {f"tax year {year}"}))})
         buf = io.BytesIO()
         writer.write(buf)
         pdf_bytes = buf.getvalue()
@@ -227,6 +260,10 @@ def build(year: int) -> dict:
         if pdf_bytes:
             put(f"TaxPacket-{year}.pdf", pdf_bytes)
         put(f"cover-{year}.html", cover.read_bytes())
+        put("documents.csv", _csv_bytes(DETAIL_FIELDS, [d["details"] for d in docs]))
+        put("documents.json", json.dumps({"tax_year": year, "made": stamp, "made_by": "Tax Suite",
+                                          "documents": [d["details"] for d in docs],
+                                          "approved_amounts": approved_rows(year)}, indent=1).encode())
         for name, data in sorted(sheets.items()):
             put(f"spreadsheets/{name}", data)
         for d in docs:
@@ -234,6 +271,7 @@ def build(year: int) -> dict:
         put("READ-ME.txt", (
             f"Tax year {year} papers for review, made {stamp}.\n\n"
             f"TaxPacket-{year}.pdf   everything in one PDF, with a bookmark for each document\n"
+            "documents.csv / .json  one row per document: type, tax year, payer, people, tags, dates, checksum\n"
             "spreadsheets/          CSV files that open in Excel or import into tax software\n"
             "original-documents/    the original scans and PDFs, unchanged\n"
             "SHA256SUMS.txt         checksums to confirm nothing changed on the way\n\n"

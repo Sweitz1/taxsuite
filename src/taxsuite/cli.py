@@ -244,6 +244,22 @@ def cmd_docassemble_install(args) -> int:
     return 0
 
 
+def cmd_open(args) -> int:
+    """The desktop icon runs this: the panel in its own window, without browser bars."""
+    s = config.load_settings()
+    url = f"{'https' if tls.enabled() else 'http'}://localhost:{s['panel_port']}/"
+    for name in ("chromium", "chromium-browser", "google-chrome", "microsoft-edge"):
+        exe = shutil.which(name)
+        if exe:
+            profile = config.CONFIG_DIR / "app-window"
+            profile.mkdir(parents=True, exist_ok=True)
+            subprocess.Popen([exe, f"--app={url}", "--class=TaxSuite", f"--user-data-dir={profile}",
+                              "--no-first-run", "--no-default-browser-check"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return 0
+    return subprocess.call(["xdg-open", url])
+
+
 def cmd_packet(args) -> int:
     from . import preparer
     say("Making the packet. This can take a few minutes...")
@@ -299,6 +315,7 @@ def main(argv=None) -> int:
     sub.add_parser("docassemble-install", help="put the checklist interview into Docassemble").set_defaults(
         func=cmd_docassemble_install)
     sub.add_parser("firewall", help="allow the panel on the home network").set_defaults(func=cmd_firewall)
+    sub.add_parser("open", help="open the Control Panel in its own app window").set_defaults(func=cmd_open)
     p = sub.add_parser("preparer-packet", help="make one ZIP of the year's papers for a tax preparer")
     p.add_argument("year", type=int)
     p.add_argument("--usb", default="", help="also copy it to this USB drive folder, e.g. /media/me/USB")

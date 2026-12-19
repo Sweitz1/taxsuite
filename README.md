@@ -27,13 +27,21 @@ This repository holds code only. Never add tax documents, logins or backups to i
 
 Everything runs on the Pi. Nothing is sent to the internet, and the Pi is never opened to it.
 
-| Home: reminders and health | Review queue: nothing counts until you approve it |
+**Made to be simple.** The menu has six items: Home, Add papers, Check numbers, My totals, Ready to
+file and More. Home shows the four steps with what is waiting, and one line that says whether
+everything is running. Every other page is under More, grouped by trucking, farm, family and this
+computer. To see every page in the menu instead, tick *Show every page* in Settings. The **Tax
+Suite** icon opens the panel in its own window, like a normal program (`taxsuite open`).
+
+| Home: four steps, reminders and one health line | Review queue: nothing counts until you approve it |
 |---|---|
 | ![Home](docs/screenshots/home.png) | ![Review queue](docs/screenshots/review.png) |
 | **Income: totals and last year side by side** | **IFTA / IRP: miles and fuel by state** |
 | ![Income](docs/screenshots/income.png) | ![IFTA](docs/screenshots/ifta.png) |
-| **Ready to file: one folder, official links, due dates** | **Phone: snap a receipt on the home Wi-Fi** |
+| **Ready to file: preparer packet, official links, due dates** | **Phone: snap a receipt on the home Wi-Fi** |
 | ![Ready to file](docs/screenshots/ready.png) | ![Phone capture](docs/screenshots/phone-capture.png) |
+| **More: every other page, grouped and explained** | |
+| ![More](docs/screenshots/more.png) | |
 
 Screenshots are from `taxsuite demo`; every name and amount in them is made up.
 
@@ -96,7 +104,7 @@ It asks for your password (nothing shows while you type) and ends back at the pr
 with no red `E:` lines.
 
 **2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_1.4.0_all.deb` and `taxsuite_1.4.0_all.deb`.
+`taxsuite-stack_1.5.0_all.deb` and `taxsuite_1.5.0_all.deb`.
 
 **3. Go to the Downloads folder.**
 
@@ -108,7 +116,7 @@ cd ~/Downloads
 a few minutes.
 
 ```
-sudo apt install ./taxsuite-stack_1.4.0_all.deb ./taxsuite_1.4.0_all.deb
+sudo apt install ./taxsuite-stack_1.5.0_all.deb ./taxsuite_1.5.0_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -280,7 +288,8 @@ Nothing is used before you approve it.
 - **Packet for your tax preparer** (Ready to file page, or `taxsuite preparer-packet 2026`): one
   ZIP file to hand over before anything is filed. Inside: one PDF with a cover page (open items,
   approved amounts, list of documents), the summary, then every form in order with a bookmark for
-  each; spreadsheet (CSV) files of the approved amounts, ledger totals, IFTA, mileage, per diem,
+  each; `documents.csv` and `documents.json` with each document's type, tax year, payer, people,
+  tags, dates, page count and checksum (from Paperless); spreadsheet (CSV) files of the approved amounts, ledger totals, IFTA, mileage, per diem,
   farm, Form 2290 and equipment logs; the original files, unchanged; and checksums. Last year's
   filed return is added if it is in `06-Filed-Return`. Copy it to a USB drive with one button, or
   use your preparer's secure upload. Don't send it by plain email. Preparers' software (H&R Block,
@@ -338,6 +347,7 @@ numbers. Bigger models answer better but are slower and need more memory.
 |---|---|
 | `taxsuite setup` | First-time setup. Safe to run again: it only adds what is missing. |
 | `taxsuite preparer-packet 2026` | One ZIP of the year's papers for a tax preparer (`--usb` to copy it) |
+| `taxsuite open` | Opens the panel in its own window (the desktop icon does this) |
 | `taxsuite doctor` | Checks every part and saves a report that is safe to share |
 | `taxsuite demo` | A separate panel with made-up papers on port 8801 |
 | `taxsuite status` | Shows the containers, Ollama and free disk space |

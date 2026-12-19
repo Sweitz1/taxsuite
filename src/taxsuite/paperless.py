@@ -144,3 +144,42 @@ def set_document_type(doc_id: int, type_name: str) -> None:
     if type_name not in types:
         raise PaperlessError(f"Paperless has no document type called {type_name}. Run Paperless setup in Settings.")
     _request("PATCH", f"/api/documents/{int(doc_id)}/", {"document_type": types[type_name]})
+
+
+def document_details(year: int) -> dict[str, dict]:
+    """Paperless's details for one tax year's documents, keyed by the original file's MD5."""
+    from . import family
+    types = {d["id"]: d["name"] for d in _all("/api/document_types/")}
+    tags = {t["id"]: t["name"] for t in _all("/api/tags/")}
+    people_names = {d["id"]: d["name"] for d in _all("/api/correspondents/")}
+    fields = {f["name"]: f["id"] for f in _all("/api/custom_fields/")}
+    year_field = fields.get(vault.TAX_YEAR_FIELD)
+    docs = _all("/api/documents/?fields=id,title,created,added,document_type,correspondent,tags,"
+                "custom_fields,page_count,original_file_name")
+    out = {}
+    for d in docs:
+        doc_year = None
+        for cf in d.get("custom_fields") or []:
+            if cf.get("field") == year_field and str(cf.get("value") or "").isdigit():
+                doc_year = int(cf["value"])
+        if doc_year is None and (d.get("created") or "")[:4].isdigit():
+            doc_year = int(d["created"][:4])
+        if doc_year not in (year, year - 1):
+            continue
+        try:
+            meta = _request("GET", f"/api/documents/{d['id']}/metadata/")
+        except PaperlessError:
+            continue
+        md5 = (meta or {}).get("original_checksum")
+        if not md5:
+            continue
+        names = [tags.get(t, "") for t in d.get("tags") or []]
+        out[md5] = {
+            "paperless_id": d["id"], "title": d.get("title", ""), "type": types.get(d.get("document_type"), ""),
+            "tax_year": doc_year, "payer": people_names.get(d.get("correspondent"), ""),
+            "people": [n[len(family.TAG_PREFIX):] for n in names if n.startswith(family.TAG_PREFIX)],
+            "tags": [n for n in names if n and not n.startswith(family.TAG_PREFIX)],
+            "date": (d.get("created") or "")[:10], "added": (d.get("added") or "")[:10],
+            "pages": d.get("page_count"), "original_name": d.get("original_file_name", ""),
+        }
+    return out
