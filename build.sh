@@ -28,6 +28,9 @@ install -m 644 packaging/taxsuite/conffiles "$T/DEBIAN/conffiles"
 mkdir -p "$T/usr/lib/taxsuite/taxsuite"
 install -m 644 src/taxsuite/*.py "$T/usr/lib/taxsuite/taxsuite/"
 install -m 644 share/compose/docker-compose.yml "$T/usr/share/taxsuite/compose/"
+for d in share/hermes-skills/taxsuite/*/; do
+  install -D -m 644 "$d/SKILL.md" "$T/usr/share/taxsuite/hermes-skills/taxsuite/$(basename "$d")/SKILL.md"
+done
 python3 -I -c "import sys; sys.path.insert(0, 'src'); from taxsuite import vault; print(\"PAPERLESS_FILENAME_FORMAT='\" + vault.paperless_filename_format() + \"'\")" > "$BUILD/fmt"
 cat packaging/paperless.env "$BUILD/fmt" > "$T/usr/share/taxsuite/compose/paperless.env"
 chmod 644 "$T/usr/share/taxsuite/compose/paperless.env"

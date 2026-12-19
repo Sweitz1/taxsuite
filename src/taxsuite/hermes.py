@@ -18,6 +18,7 @@ INSTALLER = "https://hermes-agent.nousresearch.com/install.sh"
 CONFIG = Path.home() / ".hermes" / "config.yaml"
 SAFE_TOOLSETS = ["todo", "memory", "skills"]
 CONTEXT = 65536  # Hermes needs at least 64K tokens of context
+SKILLS_DIR = config.SHARE / "hermes-skills"
 
 
 # Models that fit an 8 GB Pi, checked on the Ollama library in December 2026.
@@ -55,6 +56,12 @@ display:
 # or read your documents. Change with `hermes tools` only if you understand the risk.
 platform_toolsets:
   cli: [{tools}]
+
+# Tax Suite skills (how to use the suite, receipts, trucking, farm, preparer, due dates,
+# fixing problems). Installed read-only by the taxsuite package, updated with it.
+skills:
+  external_dirs:
+    - {json.dumps(str(SKILLS_DIR))}
 """
 
 

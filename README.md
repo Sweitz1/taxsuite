@@ -104,7 +104,7 @@ It asks for your password (nothing shows while you type) and ends back at the pr
 with no red `E:` lines.
 
 **2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_1.6.0_all.deb` and `taxsuite_1.6.0_all.deb`.
+`taxsuite-stack_1.7.0_all.deb` and `taxsuite_1.7.0_all.deb`.
 
 **3. Go to the Downloads folder.**
 
@@ -116,7 +116,7 @@ cd ~/Downloads
 a few minutes.
 
 ```
-sudo apt install ./taxsuite-stack_1.6.0_all.deb ./taxsuite_1.6.0_all.deb
+sudo apt install ./taxsuite-stack_1.7.0_all.deb ./taxsuite_1.7.0_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -339,6 +339,24 @@ It then does all of this by itself:
 The first time you open Tax Suite Assistant, Hermes builds its Desktop app. This takes about
 10 to 30 minutes on a Pi 5. A black window shows the progress: leave it open while you use
 the assistant. Later starts are quick.
+
+**Tax Suite skills for the assistant.** The package installs seven Hermes skills, read-only, in
+`/usr/share/taxsuite/hermes-skills/taxsuite/`, and the setup points Hermes at them:
+
+| Skill | Helps with |
+|---|---|
+| taxsuite-guide | the four steps, the menu, every page, where files live |
+| taxsuite-receipts | automatic sorting, the words that pick each type, Undo, highlights |
+| taxsuite-trucking | IFTA and IRP logs, Form 2290, per diem days, UCR, renewals, equipment |
+| taxsuite-farm | farm log, hobby-or-business record, farm papers and forms |
+| taxsuite-preparer-handoff | what to finish first, the preparer packet, handing it over safely |
+| taxsuite-deadlines | the yearly due dates and Home reminders |
+| taxsuite-troubleshoot | reading `taxsuite doctor`, one fix per FAIL or WARN line |
+
+Ask the assistant things like "how do I fix a receipt that was sorted wrong?" or type `/taxsuite-troubleshoot`.
+The skills tell it never to ask for passwords, never to call a number final, and to send tax questions to
+your preparer. They update with the package. After upgrading from an older version, run
+`taxsuite hermes-setup` once so Hermes finds them.
 
 You can pick another assistant model in Settings, under AI model for the assistant, and press
 **Download the chosen models now**. The assistant only talks with you; it never changes your
