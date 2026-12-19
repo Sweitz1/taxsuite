@@ -116,10 +116,10 @@ def cmd_setup(args) -> int:
     created = config.ensure_secrets()
     docassemble.ensure_api_key()
     this_year = vault.current_tax_year()
-    for y in (this_year, this_year - 1):
+    for y in vault.recent_years():  # this year and the 7 before it
         vault.init_year(y)
     stack.ensure_data_dirs(settings)
-    say(f"TaxVault: {config.vault_path(settings)}  (years {this_year - 1} and {this_year})")
+    say(f"TaxVault: {config.vault_path(settings)}  (years {this_year - vault.YEARS_BACK} to {this_year})")
     say("New logins created for: " + (", ".join(created) if created else "none (kept the existing ones)"))
 
     step(3, total, "Downloading and starting the containers (the first time takes 10 to 30 minutes)")

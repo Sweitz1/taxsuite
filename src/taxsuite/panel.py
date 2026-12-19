@@ -162,7 +162,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def year(self) -> int:
         q = self.query().get("year", "")
-        return int(q) if q.isdigit() and 1990 < int(q) < 2100 else vault.current_tax_year()
+        year = int(q) if q.isdigit() and 1990 < int(q) < 2100 else vault.current_tax_year()
+        if year in vault.recent_years() and not (config.vault_path() / str(year)).exists():
+            vault.init_year(year)  # folders for an older year appear the first time it is picked
+        return year
 
     def page(self, title: str, body: str, sess: dict) -> None:
         path = urllib.parse.urlsplit(self.path).path
@@ -177,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
             nav = "".join(f'<a href="{href}?year={year}" class="{"on" if href == on else ""}">{label}</a>'
                           for href, label in NAV_SIMPLE)
             nav2 = ""
-        years = sorted(set(vault.years()) | {year, vault.current_tax_year()}, reverse=True)
+        years = sorted(set(vault.years()) | set(vault.recent_years()) | {year}, reverse=True)
         picker = (f'<form method="get" action="{esc(path)}" class="inline"><select name="year">'
                   + "".join(f'<option {"selected" if y == year else ""}>{y}</option>' for y in years)
                   + '</select> <button class="plain">Show year</button></form>')

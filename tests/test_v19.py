@@ -382,3 +382,13 @@ class ModelDownloadTests(unittest.TestCase):
             self.assertEqual(str(ctx.exception), "file does not exist")
         finally:
             stack.urllib.request.urlopen = saved
+
+
+class YearsBackTests(unittest.TestCase):
+    def test_seven_years_back(self):
+        from taxsuite import vault
+        years = vault.recent_years()
+        self.assertEqual(len(years), 8)
+        self.assertEqual(years[0] - years[-1], 7)
+        old = datetime.date(TODAY.year - 6, 3, 1)
+        self.assertEqual(receipts.find_date(f"Date: {old:%m/%d/%Y}\nTotal 5.00", TODAY)[0], old.isoformat())

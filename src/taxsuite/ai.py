@@ -10,7 +10,7 @@ import datetime
 import json
 import urllib.request
 
-from . import config, extract, paperless
+from . import config, extract, paperless, vault
 
 RECEIPT_TYPES = {
     # Paperless document type -> deduction category on the Deductions page (None: no amount added)
@@ -84,7 +84,7 @@ def ask(text: str, settings: dict | None = None, with_date: bool = False) -> dic
         out["date"] = ""
         try:
             day = datetime.date.fromisoformat(str(answer.get("date", ""))[:10])
-            if datetime.date.today() - datetime.timedelta(days=366 * 4) <= day <= datetime.date.today():
+            if datetime.date.today() - datetime.timedelta(days=366 * (vault.YEARS_BACK + 1)) <= day <= datetime.date.today():
                 out["date"] = day.isoformat()
         except ValueError:
             pass

@@ -15,7 +15,7 @@ import json
 import re
 from pathlib import Path
 
-from . import ai, config, extract, ifta, paperless
+from . import ai, config, extract, ifta, paperless, vault
 
 MONTHS = {m: i + 1 for i, m in enumerate(
     ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])}
@@ -98,7 +98,7 @@ MAX_PER_RUN = 15
 
 
 def _valid(day: datetime.date, today: datetime.date) -> bool:
-    return today - datetime.timedelta(days=366 * 4) <= day <= today + datetime.timedelta(days=1)
+    return today - datetime.timedelta(days=366 * (vault.YEARS_BACK + 1)) <= day <= today + datetime.timedelta(days=1)
 
 
 def find_date(text: str, today: datetime.date | None = None) -> tuple[str, tuple[int, int]] | None:

@@ -148,6 +148,15 @@ def init_year(year: int, vault: Path | None = None) -> Path:
     return root
 
 
+YEARS_BACK = 7  # the year picker and receipt dates go back 7 years (how long records are usually kept)
+
+
+def recent_years() -> list[int]:
+    """This tax year and the 7 before it, newest first."""
+    now = current_tax_year()
+    return [now - i for i in range(YEARS_BACK + 1)]
+
+
 def years(vault: Path | None = None) -> list[int]:
     vault = vault or config.vault_path()
     if not vault.exists():
