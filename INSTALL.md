@@ -1,5 +1,8 @@
 # Tax Suite: installation
 
+> **Records only. Not tax, legal or financial advice. No warranty.** Check everything with a
+> qualified tax professional before you file.
+
 For a Raspberry Pi 5 (8 GB) with Raspberry Pi OS 64-bit. Version 1.11. You need: the Pi, a 64 GB
 (Light) or 128 GB (Full) microSD card, a screen, keyboard and mouse, and internet for the install.
 Nothing has been tested on a real Pi yet, so expect a few bumps and send the check report at the end.

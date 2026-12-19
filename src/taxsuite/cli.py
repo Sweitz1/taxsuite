@@ -459,6 +459,42 @@ def cmd_alert_test(args) -> int:
     return 0 if ok else 1
 
 
+UPDATE_URL = "https://github.com/Sweitz1/taxsuite/archive/refs/heads/main.zip"
+
+
+def cmd_update(args) -> int:
+    """Download the newest Tax Suite from GitHub, build both packages and install them."""
+    import re
+    import zipfile
+    work = Path.home() / "taxsuite-update"
+    work.mkdir(exist_ok=True)
+    archive = work / "taxsuite.zip"
+    say("Downloading the newest Tax Suite from GitHub...")
+    urllib.request.urlretrieve(UPDATE_URL, archive)
+    src = work / "taxsuite-main"
+    if src.exists():
+        shutil.rmtree(src)  # only the build folder this command made last time
+    with zipfile.ZipFile(archive) as z:
+        z.extractall(work)
+    match = re.search(r'__version__ = "([^"]+)"', (src / "src/taxsuite/__init__.py").read_text())
+    new = match.group(1) if match else "?"
+    say(f"Installed: {__version__}. Newest: {new}.")
+    if new == __version__ and not args.force:
+        say("You already have the newest version.")
+        return 0
+    say("Building the packages...")
+    if subprocess.run(["bash", "build.sh"], cwd=src).returncode != 0:
+        say("The build failed. Copy the last lines above and ask for help.")
+        return 1
+    debs = [f"./taxsuite-stack_{new}_all.deb", f"./taxsuite_{new}_all.deb"]
+    say("Installing (asks for your password)...")
+    if subprocess.run(["sudo", "apt", "install", "-y", *debs], cwd=src / "dist").returncode != 0:
+        say("apt reported an error above. Copy the last lines and ask for help.")
+        return 1
+    say(f"Done. You now have version {new}. Reload the Control Panel page.")
+    return 0
+
+
 def cmd_firewall(args) -> int:
     """Let other devices on the home network reach the panel, and nobody else."""
     if not shutil.which("ufw"):
@@ -501,6 +537,9 @@ def main(argv=None) -> int:
     p.set_defaults(func=cmd_packet)
     p = sub.add_parser("doctor", help="check every part and print a report that is safe to share")
     p.set_defaults(func=cmd_doctor)
+    p = sub.add_parser("update", help="download, build and install the newest version from GitHub")
+    p.add_argument("--force", action="store_true", help="reinstall even if the version is the same")
+    p.set_defaults(func=cmd_update)
     sub.add_parser("memory-fix", help="turn on the memory caps that keep the Pi from freezing").set_defaults(
         func=cmd_memory_fix)
     p = sub.add_parser("restic-setup", help="set up nightly encrypted backups on a USB drive")

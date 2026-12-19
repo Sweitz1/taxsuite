@@ -9,7 +9,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import config, extract, ledger, perdiem, records, vault
+from . import NOTICE, __version__, config, extract, ledger, perdiem, records, vault
 
 
 def esc(value) -> str:
@@ -89,6 +89,7 @@ not a tax calculation. Every amount here was approved or entered by you.</p>
 <h2>Truck driving: days away</h2>{perdiem_html}
 <h2>Document checklist</h2><table><tr><th>Received</th><th>Document</th><th>Note</th></tr>{check_html}</table>
 <h2>Documents in TaxVault</h2><table><tr><th>Folder</th><th class='n'>Files</th></tr>{docs_html}</table>
+<p><small>Made with Tax Suite {__version__}. {NOTICE}</small></p>
 </body></html>"""
 
 

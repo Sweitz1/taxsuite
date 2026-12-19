@@ -1,5 +1,8 @@
 # Tax Suite
 
+> **Records only. Not tax, legal or financial advice. No warranty.** Check everything with a
+> qualified tax professional before you file. You are responsible for your own return.
+
 A personal tax document suite for a Raspberry Pi 5 (8 GB) running Debian 13 (trixie).
 One web Control Panel on port 8800, Paperless for documents, optional Docassemble (off by default),
 and your files organized as `~/TaxVault/<YEAR>/<category>/`.
@@ -500,6 +503,7 @@ default because it needs about 2 GB of memory. The extra room is for your docume
 | Command | What it does |
 |---|---|
 | `taxsuite setup` | First-time setup. Safe to run again: it only adds what is missing. |
+| `taxsuite update` | Downloads, builds and installs the newest version from GitHub |
 | `taxsuite edition [light\|full]` | Shows or switches the edition (models, memory caps, signing) |
 | `taxsuite preparer-packet 2026` | One ZIP of the year's papers for a tax preparer (`--usb` to copy it) |
 | `taxsuite open` | Opens the panel in its own window (the desktop icon does this) |

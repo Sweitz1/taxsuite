@@ -22,7 +22,7 @@ import shutil
 import zipfile
 from pathlib import Path
 
-from . import config, extract, family, filing, highlights, ifta, insights, ledger, paperless, summary
+from . import NOTICE, __version__, config, extract, family, filing, highlights, ifta, insights, ledger, paperless, summary
 
 SECTIONS = [
     ("01-Income", "Income forms"),
@@ -200,6 +200,7 @@ files and spreadsheet (CSV) copies of the logs are in the same ZIP file.</p>
 {amount_rows}</table>
 <h2>Documents</h2>{contents or '<p>No documents in the year folders yet.</p>'}
 <h2>Spreadsheets</h2><ul>{''.join(f'<li>{e(s)}</li>' for s in sheets)}</ul>
+<p><small>Made with Tax Suite {__version__}. {NOTICE}</small></p>
 </body></html>"""
 
 

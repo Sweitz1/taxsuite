@@ -19,7 +19,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, ai, backup, config, notify, restic, trips, devices, docassemble, extract, family, filing, highlights, preparer, receipts, hermes, insights, ifta, interview, perdiem, records, tls, ledger, paperless, stack, summary, vault
+from . import NOTICE, __version__, ai, backup, config, notify, restic, trips, devices, docassemble, extract, family, filing, highlights, preparer, receipts, hermes, insights, ifta, interview, perdiem, records, tls, ledger, paperless, stack, summary, vault
 
 SESSION_HOURS = 12
 MAX_UPLOAD = 60 * 1024 * 1024
@@ -191,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
 <style>{CSS}</style></head><body><header><b>Tax Suite</b><nav>{nav}</nav>{picker}
 <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{sess['csrf']}">
 <button class="plain">Sign out</button></form><nav style="width:100%;font-size:.92rem">{nav2}</nav></header><main>{DEMO_BANNER if config.DEMO else ""}{flash_html}<h1>{esc(title)} · {year}</h1>{body}
-<p class="mute">Tax Suite {__version__}. The AI only sorts and reads documents; every number waits for your approval.</p>
+<p class="mute">Tax Suite {__version__}. The AI only sorts and reads documents; every number waits for your approval.<br>{esc(NOTICE)}</p>
 </main></body></html>""")
 
     def form(self) -> dict:
@@ -269,7 +269,7 @@ class Handler(BaseHTTPRequestHandler):
 <form method="post" action="/login"><p><label>Password<br><input type="password" name="password"
 autocomplete="current-password" autofocus required style="width:100%"></label></p>
 <button>Sign in</button></form><p class="mute">The password is in <code>~/.config/taxsuite/LOGINS.txt</code>
-on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></html>""")
+on the Pi. Run <code>taxsuite logins</code> to see it.</p><p class="mute">{esc(NOTICE)}</p></div></main></body></html>""")
 
     def login(self, form):
         ip = self.client_address[0]
