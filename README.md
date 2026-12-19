@@ -94,6 +94,16 @@ Upgrading or removing the packages never touches these folders.
 Do these one at a time in the Terminal. Type or paste one line, press Enter, and wait
 for it to finish before the next.
 
+**0. Prepare the SD card** (on any Windows, Mac or Linux computer).
+
+1. Install **Raspberry Pi Imager** from raspberrypi.com/software and open it.
+2. Device: **Raspberry Pi 5**. Operating system: **Raspberry Pi OS (64-bit)** (the one with the
+   desktop). Storage: your SD card (64 GB is plenty; a card marked A2 is faster).
+3. When it offers to customise settings, say yes: pick a username and password, your Wi-Fi, and your
+   time zone. Then write the card. This erases the card.
+4. Put the card in the Pi, connect screen, keyboard and mouse, power on, and finish the welcome
+   screens. Open the **Terminal** (black icon at the top).
+
 **1. Update the Pi.**
 
 ```
@@ -101,22 +111,36 @@ sudo apt update && sudo apt full-upgrade -y
 ```
 
 It asks for your password (nothing shows while you type) and ends back at the prompt
-with no red `E:` lines.
+with no red `E:` lines. Restart the Pi if it updated a lot.
 
-**2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_1.7.0_all.deb` and `taxsuite_1.7.0_all.deb`.
-
-**3. Go to the Downloads folder.**
+**2. Get the code and build the two packages.** One line at a time:
 
 ```
-cd ~/Downloads
+sudo apt install -y git
 ```
 
-**4. Install both packages.** apt also downloads Docker and the other tools, which takes
-a few minutes.
+```
+git clone https://github.com/Sweitz1/taxsuite.git ~/taxsuite-src
+```
 
 ```
-sudo apt install ./taxsuite-stack_1.7.0_all.deb ./taxsuite_1.7.0_all.deb
+cd ~/taxsuite-src && ./build.sh
+```
+
+The last lines list two files, `taxsuite-stack_..._all.deb` and `taxsuite_..._all.deb`.
+(Or copy the two .deb files from the project folder on a USB stick into a folder and `cd` there.)
+
+**3. Go to the folder with the packages.**
+
+```
+cd ~/taxsuite-src/dist
+```
+
+**4. Install both packages.** apt also downloads Docker, the scanner and printer tools, and the
+rest, which takes a few minutes.
+
+```
+sudo apt install ./taxsuite-stack_*_all.deb ./taxsuite_*_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -275,6 +299,21 @@ Nothing is used before you approve it.
   how the farm is run).
 - **Keep or shred**: for each tax year, when its papers may usually be shredded. Nothing is
   ever deleted by the suite.
+
+## Scanning and printing (all-in-one printer)
+
+Printers and scanners with **AirPrint** or **Mopria** work with no driver (the packages install
+SANE with sane-airscan, ipp-usb for USB, and CUPS).
+
+1. Connect the printer to the same Wi-Fi as the Pi (or plug in its USB cable).
+2. Settings > **Printer and scanner** > **Look for scanners**, wait a minute, reload, pick your
+   scanner and printer, then **Save**. Black and white at 300 dpi is right for tax papers.
+3. **Add papers** now has a **Scan** button: put the papers in the feeder and press it. With *Each
+   page is its own document* ticked, a stack of receipts becomes one document per receipt. Choose
+   *ADF Duplex* for two-sided forms, *Flatbed* for one page on the glass.
+4. The Summary page and the preparer packet get a **Print** button (two-sided).
+
+The Scan button also works from your phone on the home Wi-Fi: it scans on the printer.
 
 ## Receipts sort themselves, and highlights
 

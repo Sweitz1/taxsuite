@@ -57,6 +57,11 @@ DEFAULTS = {
     "all_menus": False,
     "auto_sort": True,
     "auto_sort_ai": True,
+    "scanner_device": "",
+    "scan_source": "ADF",
+    "scan_resolution": 300,
+    "scan_mode": "Gray",
+    "printer": "",
     "ollama_url": "http://127.0.0.1:11434",
     "ollama_model": "llama3.2:1b",       # fast model for sorting receipts
     "assistant_model": "lfm3:1.7b",      # reasoning model (thinking + tools) for Hermes

@@ -5,7 +5,7 @@ Maintainer: Tax Suite owner <noreply@localhost>
 Section: misc
 Priority: optional
 Depends: docker-ce | docker.io, docker-compose-plugin | docker-compose (>= 2.20), tesseract-ocr, libreoffice-calc, libreoffice-writer, gnupg, openssl, jq, curl, python3 (>= 3.11)
-Recommends: ufw, gnucash, simple-scan, keepassxc, chromium
+Recommends: ufw, gnucash, simple-scan, keepassxc, chromium, sane-utils, sane-airscan, ipp-usb, cups, cups-browsed
 Description: Tax Suite system requirements
  Pulls in Docker, OCR, a spreadsheet and the tools the Tax Suite needs.
  Installs no files of its own.

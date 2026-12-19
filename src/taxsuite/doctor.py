@@ -15,7 +15,7 @@ import socket
 import subprocess
 from pathlib import Path
 
-from . import __version__, backup, config, hermes, paperless, stack, tls
+from . import __version__, backup, config, devices, hermes, paperless, stack, tls
 
 OK, WARN, FAIL, INFO = "OK  ", "WARN", "FAIL", "    "
 
@@ -134,6 +134,18 @@ def checks() -> list[tuple[str, str, str]]:
         + ("" if _listening(port) else ", not answering"))
     add(OK if Path("/etc/sudoers.d/taxsuite").exists() else WARN, "Pi buttons helper",
         "installed" if Path("/etc/sudoers.d/taxsuite").exists() else "missing")
+
+    if not devices.can_scan():
+        add(WARN, "Scanner tools", "missing. Run  sudo apt install sane-utils sane-airscan ipp-usb")
+    else:
+        add(OK if s.get("scanner_device") else INFO, "Scanner", s.get("scanner_device") or "none picked (Settings > Printer and scanner)")
+    if not devices.can_print():
+        add(WARN, "Printer tools", "missing. Run  sudo apt install cups cups-browsed")
+    elif s.get("printer"):
+        here = s["printer"] in devices.printers()
+        add(OK if here else WARN, "Printer", s["printer"] + ("" if here else " (not found now: is it on?)"))
+    else:
+        add(INFO, "Printer", "none picked (Settings > Printer and scanner)")
 
     vault = config.vault_path(s)
     inbox = vault / "00-Inbox"

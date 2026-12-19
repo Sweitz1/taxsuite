@@ -10,6 +10,7 @@ import html
 import json
 import re
 import secrets
+import shutil
 import subprocess
 import threading
 import time
@@ -18,7 +19,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, ai, backup, config, docassemble, extract, family, filing, highlights, preparer, receipts, hermes, insights, ifta, interview, perdiem, records, tls, ledger, paperless, stack, summary, vault
+from . import __version__, ai, backup, config, devices, docassemble, extract, family, filing, highlights, preparer, receipts, hermes, insights, ifta, interview, perdiem, records, tls, ledger, paperless, stack, summary, vault
 
 SESSION_HOURS = 12
 MAX_UPLOAD = 60 * 1024 * 1024
@@ -56,6 +57,8 @@ MORE = [
     ("This computer", [("/backups", "Backups", "Copies of everything, and USB copies"),
                        ("/settings", "Settings", "Family names, switches and the AI")]),
 ]
+FOUND_SCANNERS: list[dict] = []
+SCAN_SOURCES: dict[str, list[str]] = {}
 MORE_PATHS = {href for _, items in MORE for href, _, _ in items} - {h for h, _ in NAV_SIMPLE}
 
 DEMO_BANNER = ('<div class="flash"><b>Demo.</b> Every name, company and amount here is made up. '
@@ -248,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
                    "/paperless-setup": self.act_paperless_setup, "/read-numbers": self.act_read,
                    "/by-hand": self.act_by_hand, "/interview": self.act_interview,
                    "/ai-suggest": self.act_ai_suggest, "/admin": self.act_admin, "/da-install": self.act_da_install, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/perdiem": self.act_perdiem, "/ifta": self.act_ifta, "/trucks": self.act_trucks, "/farm": self.act_farm, "/renewals": self.act_renewals,
-                   "/people": self.act_people, "/ready": self.act_ready, "/packet": self.act_packet, "/receipts": self.act_receipts, "/highlight": self.act_highlight, "/family-link": self.act_family_link, "/pull-model": self.act_pull_model, "/https": self.act_https,
+                   "/people": self.act_people, "/ready": self.act_ready, "/packet": self.act_packet, "/receipts": self.act_receipts, "/highlight": self.act_highlight, "/scan": self.act_scan, "/devices": self.act_devices, "/print": self.act_print, "/family-link": self.act_family_link, "/pull-model": self.act_pull_model, "/https": self.act_https,
                    "/equipment": self.act_equipment, "/estimated": self.act_estimated, "/capture": self.act_capture, "/ledger": self.act_ledger, "/summary": self.act_summary}
         if path in actions:
             return actions[path](form, sess)
@@ -441,7 +444,7 @@ on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></
             recent_html = f"<table><tr><th>Title</th><th>Type</th><th>Date</th></tr>{recent_html}</table>"
         except paperless.PaperlessError as exc:
             recent_html = f'<p class="warn">{esc(exc)}</p>'
-        body = f"""<div class="card"><h2>Add documents</h2>
+        body = self.scan_card(sess) + f"""<div class="card"><h2>Add documents</h2>
 <form method="post" action="/upload?year={year}" enctype="multipart/form-data">{self.csrf(sess)}
 <input type="file" name="files" multiple accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff"> <button>Send to Paperless</button></form>
 <p>On your phone, use <a href="/capture">Capture a receipt</a> to take a photo straight into the inbox.</p>
@@ -621,7 +624,10 @@ to CSV</b>, pick all accounts and the dates of {year}, then add the file here.</
         link = (f' <a class="btn" href="/summary.pdf?year={year}">Download the PDF</a>' if pdf.exists() else "")
         preview = summary.build_html(year)
         inner = preview[preview.index("<body>") + 6:preview.index("</body>")]
-        body = f"""<div class="card"><p>{self.button(sess, "/summary", "Make the summary PDF")}{link}</p>
+        printer = config.load_settings().get("printer")
+        print_btn = (" " + self.button(sess, "/print", f"Print it on {printer}", {"what": "summary"}, plain=True)
+                     if pdf.exists() and printer else "")
+        body = f"""<div class="card"><p>{self.button(sess, "/summary", "Make the summary PDF")}{link}{print_btn}</p>{self.job_note("print")}
 {self.job_note("summary")}<p class="mute">Saved in 08-Workpapers. Print it or keep it with your return.</p></div>
 <div class="card">{inner}</div>"""
         self.page("Summary", body, sess)
@@ -1039,6 +1045,99 @@ folder. The <mark>highlighted</mark> words show what was read. Totals are not co
             back = "/receipts"
         self.redirect(f"{back}?year={year}", msg)
 
+    def scan_card(self, sess) -> str:
+        if not devices.can_scan():
+            return ""
+        s = config.load_settings()
+        if not s.get("scanner_device"):
+            return (f'<div class="card"><h2>Scan from the printer</h2><p>Pick your scanner in '
+                    f'<a href="/settings?year={self.year()}">Settings</a> (Printer and scanner) first.</p></div>')
+        srcs = SCAN_SOURCES.get(s["scanner_device"]) or ["ADF", "ADF Duplex", "Flatbed"]
+        opts = "".join(f'<option {"selected" if x == s.get("scan_source") else ""}>{esc(x)}</option>' for x in srcs)
+        return f"""<div class="card"><h2>Scan from the printer</h2>
+<form method="post" action="/scan?year={self.year()}">{self.csrf(sess)}
+<p><label>Paper from <select name="source">{opts}</select></label>
+<label><input type="checkbox" name="separate" checked> Each page is its own document (a stack of receipts)</label></p>
+<p><button style="font-size:1.15rem;padding:.6rem 1.2rem">Scan</button></p></form>{self.job_note("scan")}
+<p class="mute">Put the papers face up in the feeder (or one on the glass for Flatbed). Scans go straight into the
+inbox; receipts then sort themselves.</p></div>"""
+
+    def devices_card(self, sess, s: dict) -> str:
+        if not devices.can_scan() and not devices.can_print():
+            return ('<div class="card"><h2>Printer and scanner</h2><p>Scanning and printing tools are not installed. '
+                    'Run <code>sudo apt install sane-utils sane-airscan cups</code>.</p></div>')
+        found = FOUND_SCANNERS or ([{"device": s["scanner_device"], "label": s["scanner_device"]}] if s.get("scanner_device") else [])
+        sc = "".join(f'<option value="{esc(d["device"])}" {"selected" if d["device"] == s.get("scanner_device") else ""}>'
+                     f'{esc(d["label"][:80])}</option>' for d in found)
+        prs = "".join(f'<option {"selected" if p == s.get("printer") else ""}>{esc(p)}</option>' for p in devices.printers())
+        res = "".join(f'<option {"selected" if r == s.get("scan_resolution") else ""}>{r}</option>' for r in devices.RESOLUTIONS)
+        modes = "".join(f'<option value="{m}" {"selected" if m == s.get("scan_mode") else ""}>'
+                        f'{"Black and white (smaller)" if m == "Gray" else "Colour"}</option>' for m in devices.MODES)
+        return f"""<div class="card"><h2>Printer and scanner</h2>
+<p>{self.button(sess, "/devices", "Look for scanners", {"do": "find"}, plain=True)}</p>{self.job_note("find")}
+<form method="post" action="/devices?year={self.year()}">{self.csrf(sess)}<input type="hidden" name="do" value="save">
+<p><label>Scanner<br><select name="scanner"><option value="">None</option>{sc}</select></label></p>
+<p><label>Scan quality <select name="resolution">{res}</select> dpi</label>
+<label><select name="mode">{modes}</select></label></p>
+<p><label>Printer<br><select name="printer"><option value="">None</option>{prs}</select></label></p>
+<p><button>Save</button></p></form>
+<p class="mute">Printers and scanners with AirPrint or Mopria work without drivers. If yours is not listed, check it is
+on the same Wi-Fi, then press Look for scanners again. Printers appear by themselves after a minute.</p></div>"""
+
+    def act_scan(self, form, sess):
+        s = config.load_settings()
+        source = form.get("source", "ADF")
+        if source in (SCAN_SOURCES.get(s.get("scanner_device")) or ["ADF", "ADF Duplex", "Flatbed"]):
+            s["scan_source"] = source
+            config.save_settings(s)
+        separate = form.get("separate") == "on"
+        run_job("scan", lambda: devices.scan(s.get("scanner_device", ""), s["scan_source"], int(s.get("scan_resolution", 300)),
+                                             s.get("scan_mode", "Gray"), separate)["message"])
+        self.redirect(f"/documents?year={self.year()}", "Scanning. Reload in a minute to see the result.")
+
+    def act_devices(self, form, sess):
+        if form.get("do") == "find":
+            def find():
+                found = devices.find_scanners()
+                FOUND_SCANNERS[:] = found
+                for d in found:
+                    SCAN_SOURCES[d["device"]] = devices.sources(d["device"])
+                return f"Found {len(found)} scanner(s)." + ("" if found else " Is it turned on and on the same Wi-Fi?")
+            run_job("find", find)
+            return self.redirect(f"/settings?year={self.year()}", "Looking for scanners. This takes up to a minute.")
+        s = config.load_settings()
+        known = {d["device"] for d in FOUND_SCANNERS} | {s.get("scanner_device", "")}
+        if form.get("scanner", "") in known | {""}:
+            s["scanner_device"] = form.get("scanner", "")
+        if form.get("printer", "") in set(devices.printers()) | {""}:
+            s["printer"] = form.get("printer", "")
+        if form.get("resolution", "").isdigit() and int(form["resolution"]) in devices.RESOLUTIONS:
+            s["scan_resolution"] = int(form["resolution"])
+        if form.get("mode") in devices.MODES:
+            s["scan_mode"] = form["mode"]
+        config.save_settings(s)
+        self.redirect(f"/settings?year={self.year()}", "Saved the printer and scanner.")
+
+    def act_print(self, form, sess):
+        year = self.year()
+        printer = config.load_settings().get("printer", "")
+        if form.get("what") == "packet":
+            match = [p for p in preparer.packets(year) if p.name == form.get("file")]
+            if not match:
+                return self.redirect(f"/ready?year={year}", "That packet was not found.")
+
+            def job():
+                pdf = devices.packet_pdf(str(match[0]))
+                try:
+                    return devices.print_file(str(pdf), printer)
+                finally:
+                    shutil.rmtree(pdf.parent, ignore_errors=True)  # the temporary copy only
+            run_job("print", job)
+            return self.redirect(f"/ready?year={year}", "Sending to the printer.")
+        pdf = config.vault_path() / str(year) / "08-Workpapers" / f"summary-{year}.pdf"
+        run_job("print", lambda: devices.print_file(str(pdf), printer))
+        self.redirect(f"/summary?year={year}", "Sending to the printer.")
+
     def more_page(self, sess):
         year = self.year()
         cards = "".join(
@@ -1141,6 +1240,8 @@ Income page. Checked {filing.DEADLINES_CHECKED}; check them again each year.</p>
         for p in made[:5]:
             usb = "".join(self.button(sess, "/packet", f"Copy to {Path(d).name}", {"do": "usb", "file": p.name, "drive": d},
                                       plain=True) for d in drives)
+            if config.load_settings().get("printer"):
+                usb += " " + self.button(sess, "/print", "Print the PDF", {"what": "packet", "file": p.name}, plain=True)
             rows += f"<tr><td>{esc(p.name)}</td><td>{round(p.stat().st_size / 1e6, 1)} MB</td><td>{usb}</td></tr>"
         table = (f"<table><tr><th>Packet</th><th>Size</th><th></th></tr>{rows}</table>"
                  + ("" if drives else '<p class="mute">Plug in a USB drive and reload to copy a packet to it.</p>')) if made else ""
@@ -1148,7 +1249,7 @@ Income page. Checked {filing.DEADLINES_CHECKED}; check them again each year.</p>
 <p>One ZIP file to hand to a tax preparer before anything is filed: a single PDF with a cover page, the summary
 and every form in order (with bookmarks), spreadsheet files of the approved amounts and logs, and the original
 files. Their software reads PDFs and spreadsheets; no tax program can import another program's own file.</p>
-<p>{self.button(sess, "/packet", "Make the packet", {"do": "make"})}</p>{self.job_note("packet")}{table}
+<p>{self.button(sess, "/packet", "Make the packet", {"do": "make"})}</p>{self.job_note("packet")}{self.job_note("print")}{table}
 <p class="mute">Saved in <code>{esc(filing.ready_folder(year))}</code>. Give it to your preparer on a USB drive or
 through their secure upload page. Don't send it by plain email: it holds your tax papers.</p></div>"""
 
@@ -1267,6 +1368,7 @@ and so on) and the Tax Year field. Safe to run again.</p>
 Docassemble interview. {"Docassemble is on." if s["docassemble"] else "Turn Docassemble on above and press Start everything first."}</p>
 {self.button(sess, "/da-install", "Put the interview into Docassemble") if s["docassemble"] else ""}{self.job_note("da")}</div>
 {self.family_link_card(sess)}
+{self.devices_card(sess, s)}
 <div class="card"><h2>AI assistant (Hermes Desktop)</h2>{self.ai_status_html(s)}
 <p>To install everything in one step, run <code>taxsuite assistant-setup</code> in the Terminal, then open
 <b>Tax Suite Assistant</b> from the Desktop. The assistant gets no terminal, web or file tools, so it cannot run
