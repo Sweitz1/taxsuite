@@ -21,6 +21,10 @@ mkdir -p "$T/DEBIAN" "$T/usr/bin" "$T/usr/lib/taxsuite" "$T/usr/share/taxsuite/c
 sed "s/@VERSION@/$VERSION/" packaging/taxsuite/control > "$T/DEBIAN/control"
 for f in postinst prerm postrm; do install -m 755 "packaging/taxsuite/$f" "$T/DEBIAN/$f"; done
 install -m 755 share/taxsuite-bin "$T/usr/bin/taxsuite"
+install -m 755 share/taxsuite-helper "$T/usr/lib/taxsuite/taxsuite-helper"
+mkdir -p "$T/etc/sudoers.d"
+install -m 440 share/sudoers-taxsuite "$T/etc/sudoers.d/taxsuite"
+install -m 644 packaging/taxsuite/conffiles "$T/DEBIAN/conffiles"
 mkdir -p "$T/usr/lib/taxsuite/taxsuite"
 install -m 644 src/taxsuite/*.py "$T/usr/lib/taxsuite/taxsuite/"
 install -m 644 share/compose/docker-compose.yml "$T/usr/share/taxsuite/compose/"

@@ -10,6 +10,7 @@ import html
 import json
 import re
 import secrets
+import subprocess
 import threading
 import time
 import urllib.parse
@@ -17,7 +18,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, ai, backup, config, extract, insights, interview, ledger, paperless, stack, summary, vault
+from . import __version__, ai, backup, config, docassemble, extract, hermes, insights, interview, ledger, paperless, stack, summary, vault
 
 SESSION_HOURS = 12
 MAX_UPLOAD = 60 * 1024 * 1024
@@ -192,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
                    "/backup": self.act_backup, "/settings": self.act_settings,
                    "/paperless-setup": self.act_paperless_setup, "/read-numbers": self.act_read,
                    "/by-hand": self.act_by_hand, "/interview": self.act_interview,
-                   "/ai-suggest": self.act_ai_suggest, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/ledger": self.act_ledger, "/summary": self.act_summary}
+                   "/ai-suggest": self.act_ai_suggest, "/admin": self.act_admin, "/da-install": self.act_da_install, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/ledger": self.act_ledger, "/summary": self.act_summary}
         if path in actions:
             return actions[path](form, sess)
         self.send("<h1>Not found</h1>", 404)
@@ -587,6 +588,17 @@ Start everything.</span></p></form></div>
 <div class="card"><h2>Paperless setup</h2><p>Creates the tax document types (W-2, 1099-INT, Receipt - Medical
 and so on) and the Tax Year field. Safe to run again.</p>
 {self.button(sess, "/paperless-setup", "Set up Paperless document types")}{self.job_note("paperless")}</div>
+<div class="card"><h2>Docassemble interview</h2><p>The checklist questions are also available as a
+Docassemble interview. {"Docassemble is on." if s["docassemble"] else "Turn Docassemble on above and press Start everything first."}</p>
+{self.button(sess, "/da-install", "Put the interview into Docassemble") if s["docassemble"] else ""}{self.job_note("da")}</div>
+<div class="card"><h2>Hermes</h2><p>{"Hermes is installed." if hermes.installed() else "Hermes is not installed."}
+To set it up or point it at the local AI, run <code>taxsuite hermes-setup</code> in the Terminal. It gets no
+terminal, web or file tools, so it cannot run commands, go online or read your documents.</p></div>
+<div class="card"><h2>Pi</h2><p>{self.button(sess, "/admin", "Restart the local AI", {"do": "restart-ollama"}, plain=True)}
+{self.button(sess, "/admin", "Restart Docker", {"do": "restart-docker"}, plain=True)}</p>
+<form method="post" action="/admin?year={self.year()}">{self.csrf(sess)}<p><label><input type="checkbox" name="sure"
+required> I'm sure</label> <button name="do" value="reboot" class="plain">Restart the Pi</button>
+<button name="do" value="poweroff" class="plain">Shut down the Pi</button></p></form>{self.job_note("admin")}</div>
 <div class="card"><h2>Logins</h2><p>Generated logins are in <code>{esc(config.LOGINS_FILE)}</code>. On the Pi,
 run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></div>"""
         self.page("Settings", body, sess)
@@ -706,6 +718,29 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
             else:
                 msg = extract.review(year, form.get("id", ""), False)
         self.redirect(f"/review?year={year}", msg)
+
+    def act_admin(self, form, sess):
+        action = form.get("do", "")
+        if action not in ("restart-ollama", "restart-docker", "reboot", "poweroff"):
+            return self.redirect(f"/settings?year={self.year()}", "Unknown action.")
+        if action in ("reboot", "poweroff") and form.get("sure") != "on":
+            return self.redirect(f"/settings?year={self.year()}", "Tick I'm sure first.")
+
+        def run():
+            time.sleep(1)  # let this page answer before the Pi goes down
+            proc = subprocess.run(["sudo", "-n", "/usr/lib/taxsuite/taxsuite-helper", action],
+                                  capture_output=True, text=True, timeout=120)
+            if proc.returncode != 0:
+                return "That did not work. Run  taxsuite setup  again so the panel may use the helper."
+            return "Done."
+        run_job("admin", run)
+        words = {"reboot": "The Pi is restarting. Reload this page in two minutes.",
+                 "poweroff": "The Pi is shutting down. Wait for the green light to stop before unplugging it."}
+        self.redirect(f"/settings?year={self.year()}", words.get(action, "Working on it."))
+
+    def act_da_install(self, form, sess):
+        run_job("da", docassemble.install)
+        self.redirect(f"/settings?year={self.year()}", "Putting the interview into Docassemble.")
 
     def act_ledger(self, form, sess):
         year = self.year()

@@ -9,7 +9,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from . import __version__, backup, config, extract, paperless, stack, summary, vault
+from . import __version__, backup, config, docassemble, extract, hermes, paperless, stack, summary, vault
 
 
 def say(text: str = "") -> None:
@@ -51,6 +51,7 @@ def cmd_setup(args) -> int:
     settings = config.load_settings()
     config.save_settings(settings)
     created = config.ensure_secrets()
+    docassemble.ensure_api_key()
     this_year = vault.current_tax_year()
     for y in (this_year, this_year - 1):
         vault.init_year(y)
@@ -71,6 +72,8 @@ def cmd_setup(args) -> int:
     say(f"OK. Added {len(result['document_types'])} document types and the Tax Year field.")
 
     step(5, total, "Starting the Control Panel (asks for your password)")
+    if subprocess.run(["id", "-nG", user], capture_output=True, text=True).stdout.split().count("taxsuite-admin") == 0:
+        subprocess.run(["sudo", "usermod", "-aG", "taxsuite-admin", user])  # for the power buttons
     unit = f"taxsuite-panel@{user}.service"
     if subprocess.run(["sudo", "systemctl", "enable", "--now", unit]).returncode != 0:
         say(f"Could not start {unit}.")
@@ -127,9 +130,43 @@ def cmd_ai_setup(args) -> int:
             return 0
         if subprocess.run(["sh", str(script)]).returncode != 0:
             return 1
+    say("Tuning Ollama for an 8 GB Pi (one model at a time, smaller memory use)...")
+    subprocess.run(["sudo", "/usr/lib/taxsuite/taxsuite-helper", "ollama-tuning"])
     model = settings["ollama_model"]
     say(f"Downloading the {model} model (about 1.3 GB)...")
     return subprocess.run(["ollama", "pull", model]).returncode
+
+
+def cmd_hermes_setup(args) -> int:
+    settings = config.load_settings()
+    if not stack.ollama_status(settings)["has_model"]:
+        say("Set up the local AI first:  taxsuite ai-setup")
+        return 1
+    if not hermes.installed():
+        say("Hermes is not installed. Downloading its official install script to a file first.")
+        script = hermes.download_installer()
+        say(f"Saved {script} ({script.stat().st_size} bytes). You can read it with:  less {script}")
+        if not yes("Run it now? It installs Hermes in your home folder."):
+            return 0
+        if hermes.run_installer(script) != 0:
+            return 1
+    backup_file = hermes.write_config(settings)
+    if backup_file:
+        say(f"Saved your old Hermes settings as {backup_file}")
+    say(f"Hermes now uses {settings['ollama_model']} on this Pi, with no terminal, web or file tools.")
+    say("Start it with:  hermes     (open a new Terminal window first if 'hermes' is not found)")
+    return 0
+
+
+def cmd_docassemble_install(args) -> int:
+    try:
+        url = docassemble.install()
+    except RuntimeError as exc:
+        say(str(exc))
+        say(f"The file is also saved as {config.DATA_DIR / docassemble.FILENAME} for uploading by hand.")
+        return 1
+    say(f"Installed. Open:  {url}")
+    return 0
 
 
 def cmd_firewall(args) -> int:
@@ -154,6 +191,10 @@ def main(argv=None) -> int:
     sub.add_parser("stop", help="stop the containers").set_defaults(func=lambda a: stack.down())
     sub.add_parser("logins", help="show the generated logins").set_defaults(func=cmd_logins)
     sub.add_parser("ai-setup", help="install Ollama and the AI model").set_defaults(func=cmd_ai_setup)
+    sub.add_parser("hermes-setup", help="install Hermes and point it at the local AI").set_defaults(
+        func=cmd_hermes_setup)
+    sub.add_parser("docassemble-install", help="put the checklist interview into Docassemble").set_defaults(
+        func=cmd_docassemble_install)
     sub.add_parser("firewall", help="allow the panel on the home network").set_defaults(func=cmd_firewall)
 
     p = sub.add_parser("new-year", help="create the folders for a tax year")

@@ -1,5 +1,11 @@
 #!/bin/sh
 set -e
+if [ "$1" = "configure" ]; then
+  getent group taxsuite-admin >/dev/null || addgroup --system taxsuite-admin >/dev/null
+  if ! visudo -cf /etc/sudoers.d/taxsuite >/dev/null 2>&1; then
+    echo "Warning: /etc/sudoers.d/taxsuite did not pass visudo; the panel's power buttons will not work." >&2
+  fi
+fi
 if [ "$1" = "configure" ] && [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true
   # Restart running panels so an upgrade takes effect. Never starts new ones.

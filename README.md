@@ -1,7 +1,7 @@
 # Tax Suite
 
 A personal tax document suite for a Raspberry Pi 5 (8 GB) running Debian 13 (trixie).
-One web Control Panel on port 8800, Paperless for documents, optional Docassemble,
+One web Control Panel on port 8800, Paperless for documents, optional Docassemble (off by default),
 and your files organized as `~/TaxVault/<YEAR>/<category>/`.
 
 For the owner's own taxes only. It does not calculate tax or file returns.
@@ -46,7 +46,7 @@ It asks for your password (nothing shows while you type) and ends back at the pr
 with no red `E:` lines.
 
 **2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_0.5.0_all.deb` and `taxsuite_0.5.0_all.deb`.
+`taxsuite-stack_0.6.0_all.deb` and `taxsuite_0.6.0_all.deb`.
 
 **3. Go to the Downloads folder.**
 
@@ -58,7 +58,7 @@ cd ~/Downloads
 a few minutes.
 
 ```
-sudo apt install ./taxsuite-stack_0.5.0_all.deb ./taxsuite_0.5.0_all.deb
+sudo apt install ./taxsuite-stack_0.6.0_all.deb ./taxsuite_0.6.0_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -166,6 +166,19 @@ Nothing is used before you approve it.
   and its answer must be one of the fixed types. Approving a suggestion sets the type in
   Paperless and adds the total to Deductions. Needs `taxsuite ai-setup` first.
 
+## Optional extras
+
+- **1099-B**: brokerage totals (proceeds, cost basis, wash sales) are read like the other forms.
+  Section totals (short-term, long-term) are added together, with a note to check them.
+- **Docassemble**: off by default to save about 2 GB of memory. Turn it on in Settings, press
+  Start everything, then run `taxsuite docassemble-install` to add the same checklist questions
+  as a Docassemble interview.
+- **Hermes**: `taxsuite hermes-setup` installs Hermes Agent (after you read its install script)
+  and points it at the local AI with a 64K context. It gets no terminal, web, browser or file
+  tools. An existing Hermes config is backed up first.
+- **Pi buttons**: Settings has Restart the local AI, Restart Docker, Restart the Pi and Shut down.
+  They use a small helper that can do only those things.
+
 ## Commands
 
 | Command | What it does |
@@ -180,6 +193,8 @@ Nothing is used before you approve it.
 | `taxsuite summary 2025` | Makes the year's summary page and PDF |
 | `taxsuite backup [folder]` | Makes one backup file and checks it |
 | `taxsuite backup-usb [drive]` | Makes a backup and an encrypted copy on a USB drive |
+| `taxsuite hermes-setup` | Installs Hermes and points it at the local AI |
+| `taxsuite docassemble-install` | Puts the checklist interview into Docassemble |
 | `taxsuite reset-panel-password` | Makes a new Control Panel password |
 
 ## Building the packages
@@ -191,5 +206,4 @@ python3 -m unittest discover -s tests       # runs the tests
 
 ## Not done yet
 
-1099-B reading, Hermes, and the panel's admin
-helper for power and service actions.
+Testing on a real Pi with real documents.

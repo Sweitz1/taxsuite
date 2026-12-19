@@ -1,0 +1,2 @@
+# Lets members of taxsuite-admin run only these fixed Tax Suite actions without a password.
+%taxsuite-admin ALL=(root) NOPASSWD: /usr/lib/taxsuite/taxsuite-helper reboot, /usr/lib/taxsuite/taxsuite-helper poweroff, /usr/lib/taxsuite/taxsuite-helper restart-ollama, /usr/lib/taxsuite/taxsuite-helper restart-docker, /usr/lib/taxsuite/taxsuite-helper ollama-tuning

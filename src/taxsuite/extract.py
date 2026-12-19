@@ -42,6 +42,12 @@ FORMS = {
         ("1", "Nonemployee compensation", r"nonemployee\s*compensation"),
         ("4", "Federal income tax withheld", WITHHELD),
     ],
+    "1099-B": [
+        ("1d", "Proceeds (total)", r"total\s*proceeds|proceeds\s*total"),
+        ("1e", "Cost or other basis (total)", r"total\s*cost\s*(or\s*other\s*)?basis|cost\s*basis\s*total"),
+        ("1g", "Wash sale loss disallowed (total)", r"(total\s*)?wash\s*sale\s*loss\s*disallowed"),
+        ("4", "Federal income tax withheld", WITHHELD),
+    ],
     "1099-R": [
         ("1", "Gross distribution", r"gross\s*distribution"),
         ("2a", "Taxable amount", r"taxable\s*amount(?!\s*not)"),
@@ -75,6 +81,9 @@ def kind_of(item: dict) -> str:
     if form == "AI suggestion":
         return "suggestion"  # counted only through the deduction it creates when approved
     return "deduction" if form in DEDUCTION_FORMS or form == BY_HAND else "income"
+
+# Forms whose totals come in several sections that are added together.
+SECTIONED = {"1099-B"}
 
 # Amounts must have cents, so box numbers, years and ID numbers are not mistaken for money.
 AMOUNT = re.compile(r"(?<![\d.,])\$?\s?(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})(?![\d])")
@@ -123,7 +132,12 @@ def read_form(form: str, text: str) -> list[dict]:
         counts = collections.Counter(values)
         value, _ = counts.most_common(1)[0]
         note = ""
-        if len(counts) > 1:
+        if form in SECTIONED and len(counts) > 1:
+            # Brokerage statements have one total per section (short-term, long-term, ...).
+            value = f"{sum(parse_amount(v) for v in counts):,.2f}"
+            note = ("Added up the section totals " + ", ".join(counts) +
+                    ". Check this against the summary page of the brokerage statement.")
+        elif len(counts) > 1:
             others = ", ".join(v for v in counts if v != value)
             note = f"Also saw {others}. Check against the paper form."
         out.append({"box": box, "label": labels[box], "value": value,

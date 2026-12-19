@@ -8,7 +8,7 @@ User=%i
 ExecStart=/usr/bin/taxsuite panel
 Restart=on-failure
 RestartSec=5
-NoNewPrivileges=yes
+# No NoNewPrivileges: the power buttons use sudo with the fixed taxsuite-helper actions.
 PrivateTmp=yes
 ProtectSystem=full
 

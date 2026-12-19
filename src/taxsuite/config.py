@@ -37,7 +37,7 @@ DEFAULTS = {
     "vault": str(HOME / "TaxVault"),
     "timezone": "America/New_York",
     "bind": "0.0.0.0",
-    "docassemble": True,
+    "docassemble": False,
     "ollama_url": "http://127.0.0.1:11434",
     "ollama_model": "llama3.2:1b",
     "backup_dir": str(HOME / "TaxSuite-Backups"),
