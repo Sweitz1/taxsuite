@@ -9,7 +9,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from . import __version__, backup, config, extract, paperless, stack, vault
+from . import __version__, backup, config, extract, paperless, stack, summary, vault
 
 
 def say(text: str = "") -> None:
@@ -165,6 +165,10 @@ def main(argv=None) -> int:
 
     sub.add_parser("read-numbers", help="read W-2/1099 amounts into the review queue").set_defaults(
         func=lambda a: say(str({k: v for k, v in extract.read_from_paperless().items()})) or 0)
+
+    p = sub.add_parser("summary", help="make the year's summary packet (HTML and PDF)")
+    p.add_argument("year", type=int)
+    p.set_defaults(func=lambda a: say(str(summary.make_packet(a.year))) or 0)
 
     p = sub.add_parser("backup", help="make a backup file")
     p.add_argument("dest", nargs="?", help="folder to write it to (default ~/TaxSuite-Backups)")

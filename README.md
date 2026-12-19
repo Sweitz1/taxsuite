@@ -13,7 +13,7 @@ This repository holds code only. Never add tax documents, logins or backups to i
 
 | Package | What it does |
 |---|---|
-| `taxsuite-stack` | Pulls in Docker, Docker Compose, Tesseract OCR, LibreOffice Calc, jq, curl, Python. Recommends GnuCash, Document Scanner, KeePassXC, LibreOffice Writer, ufw. Installs no files itself. |
+| `taxsuite-stack` | Pulls in Docker, Docker Compose, Tesseract OCR, LibreOffice Calc and Writer, jq, curl, Python. Recommends GnuCash, Document Scanner, KeePassXC, ufw. Installs no files itself. |
 | `taxsuite` | The `taxsuite` command, the Control Panel service, the container setup and a menu icon. |
 
 Pinned container versions (they change only when you install a newer `taxsuite` package):
@@ -46,7 +46,7 @@ It asks for your password (nothing shows while you type) and ends back at the pr
 with no red `E:` lines.
 
 **2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_0.2.0_all.deb` and `taxsuite_0.2.0_all.deb`.
+`taxsuite-stack_0.3.0_all.deb` and `taxsuite_0.3.0_all.deb`.
 
 **3. Go to the Downloads folder.**
 
@@ -58,7 +58,7 @@ cd ~/Downloads
 a few minutes.
 
 ```
-sudo apt install ./taxsuite-stack_0.2.0_all.deb ./taxsuite_0.2.0_all.deb
+sudo apt install ./taxsuite-stack_0.3.0_all.deb ./taxsuite_0.3.0_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -135,6 +135,16 @@ in Paperless first) using fixed rules, not AI. Compare each amount with the pape
 correct it if needed and approve it. Approved amounts are added up on the **Income** page.
 Nothing is used before you approve it.
 
+## Deductions, ledger and the summary packet
+
+- **Deductions**: 1098 mortgage and 1098-T amounts come through the review queue. Add receipts,
+  charity gifts and other amounts by hand on the Deductions page.
+- **Ledger**: in GnuCash choose File > Export > Export Transactions to CSV (all accounts, the
+  tax year's dates) and add the file on the Ledger page. It shows totals per Income and
+  Expenses account and saves them as `category-totals-<year>.csv` for LibreOffice Calc.
+- **Summary**: one page with approved income, deductions, ledger totals, the checklist and
+  document counts. **Make the summary PDF** saves it in 08-Workpapers.
+
 ## Commands
 
 | Command | What it does |
@@ -146,6 +156,7 @@ Nothing is used before you approve it.
 | `taxsuite new-year 2027` | Makes the folders for a tax year |
 | `taxsuite sync` | Copies filed documents from Paperless into TaxVault |
 | `taxsuite read-numbers` | Reads W-2/1099 amounts into the review queue |
+| `taxsuite summary 2025` | Makes the year's summary page and PDF |
 | `taxsuite backup [folder]` | Makes one backup file and checks it |
 | `taxsuite reset-panel-password` | Makes a new Control Panel password |
 
@@ -158,5 +169,5 @@ python3 -m unittest discover -s tests       # runs the tests
 
 ## Not done yet
 
-1099-B and 1098 reading, AI receipt categories, the Deductions, Ledger and Summary pages, the Docassemble checklist interview, Hermes, and the panel's admin
+1099-B reading, AI receipt categories, year-over-year comparison, missing-document alerts, the Docassemble checklist interview, Hermes, and the panel's admin
 helper for power and service actions.

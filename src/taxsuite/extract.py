@@ -51,7 +51,28 @@ FORMS = {
         ("5", "Net benefits", r"net\s*benefits"),
         ("6", "Voluntary federal income tax withheld", r"voluntary\s*federal\s*income\s*tax\s*withheld"),
     ],
+    "1098 Mortgage Interest": [
+        ("1", "Mortgage interest received", r"mortgage\s*interest\s*received"),
+        ("5", "Mortgage insurance premiums", r"mortgage\s*insurance\s*premiums"),
+        ("6", "Points paid on purchase", r"points\s*paid\s*on\s*purchase"),
+        ("10", "Real estate taxes (if shown)", r"(real\s*estate|property)\s*tax(es)?(?!\s*id)"),
+    ],
+    "1098-T Tuition": [
+        ("1", "Payments received for qualified tuition", r"payments\s*received\s*for\s*qualified\s*tuition"),
+        ("5", "Scholarships or grants", r"scholarships\s*or\s*grants"),
+    ],
 }
+
+DEDUCTION_FORMS = {"1098 Mortgage Interest", "1098-T Tuition"}
+BY_HAND = "Entered by hand"
+HAND_CATEGORIES = ["Property tax", "Charity (cash)", "Charity (goods)", "Medical and dental",
+                   "Education", "Retirement contributions", "Home office", "Vehicle mileage",
+                   "Business expense", "Other deduction"]
+
+
+def kind_of(item: dict) -> str:
+    form = item.get("form", "")
+    return "deduction" if form in DEDUCTION_FORMS or form == BY_HAND else "income"
 
 # Amounts must have cents, so box numbers, years and ID numbers are not mistaken for money.
 AMOUNT = re.compile(r"(?<![\d.,])\$?\s?(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})(?![\d])")
@@ -171,19 +192,52 @@ def review(year: int, item_id: str, approve: bool, value: str | None = None) -> 
     return "That item was already reviewed."
 
 
-def income_summary(year: int) -> list[dict]:
+def add_by_hand(year: int, category: str, description: str, amount_text: str) -> str:
+    """An amount the owner typed in (a receipt, a charity gift). It counts as approved."""
+    amount = parse_amount(amount_text)
+    if category not in HAND_CATEGORIES:
+        return "Pick a category."
+    if amount is None:
+        return "That is not an amount like 1234.56. Nothing was saved."
+    items = load_queue(year)
+    now = datetime.datetime.now().isoformat(timespec="seconds")
+    items.append({
+        "id": "h" + datetime.datetime.now().strftime("%Y%m%d%H%M%S%f"), "doc_id": None,
+        "document": description[:120] or category, "form": BY_HAND, "box": category,
+        "field": category, "value": f"{amount:,.2f}", "amount": amount, "note": "",
+        "source": "you", "status": "approved", "added": now, "reviewed": now,
+    })
+    save_queue(year, items)
+    return "Added."
+
+
+def remove_by_hand(year: int, item_id: str) -> str:
+    items = load_queue(year)
+    for it in items:
+        if it.get("id") == item_id and it.get("source") == "you" and it.get("status") == "approved":
+            it["status"] = "removed"
+            save_queue(year, items)
+            return "Removed."
+    return "Nothing to remove."
+
+
+def income_summary(year: int, kind: str = "income") -> list[dict]:
     """Approved amounts added up per form and box, with the documents behind each."""
     groups: dict[tuple, dict] = {}
     for it in load_queue(year):
         if it.get("status") != "approved" or not isinstance(it.get("amount"), (int, float)):
             continue
+        if kind_of(it) != kind:
+            continue
         key = (it.get("form", ""), it.get("box", ""))
         g = groups.setdefault(key, {"form": key[0], "box": key[1],
                                     "field": it.get("field", ""), "total": 0.0, "documents": []})
         g["total"] = round(g["total"] + it["amount"], 2)
-        g["documents"].append({"document": it.get("document", ""), "value": it.get("value", "")})
-    order = {form: i for i, form in enumerate(FORMS)}
+        g["documents"].append({"document": it.get("document", ""), "value": it.get("value", ""),
+                               "id": it.get("id"), "by_hand": it.get("source") == "you"})
+    order = {form: i for i, form in enumerate([*FORMS, BY_HAND])}
     boxes = {form: [b for b, _, _ in rows] for form, rows in FORMS.items()}
+    boxes[BY_HAND] = HAND_CATEGORIES
     return sorted(groups.values(), key=lambda g: (
         order.get(g["form"], 99),
         boxes.get(g["form"], []).index(g["box"]) if g["box"] in boxes.get(g["form"], []) else 99))

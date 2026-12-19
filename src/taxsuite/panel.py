@@ -16,7 +16,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, backup, config, extract, paperless, stack, vault
+from . import __version__, backup, config, extract, ledger, paperless, stack, summary, vault
 
 SESSION_HOURS = 12
 MAX_UPLOAD = 60 * 1024 * 1024
@@ -26,7 +26,7 @@ JOBS: dict[str, dict] = {}
 LOCK = threading.Lock()
 
 NAV = [("/", "Home"), ("/documents", "Documents"), ("/checklist", "Checklist"),
-       ("/review", "Review queue"), ("/income", "Income"), ("/backups", "Backups"), ("/settings", "Settings")]
+       ("/review", "Review queue"), ("/income", "Income"), ("/deductions", "Deductions"), ("/ledger", "Ledger"), ("/summary", "Summary"), ("/backups", "Backups"), ("/settings", "Settings")]
 
 CSS = """
 :root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--mute:#5b6476;--line:#dfe3ea;--accent:#1f5fbf;
@@ -167,7 +167,8 @@ class Handler(BaseHTTPRequestHandler):
         if sess is None:
             return self.redirect("/login")
         routes = {"/": self.home, "/documents": self.documents, "/checklist": self.checklist,
-                  "/review": self.review, "/income": self.income, "/backups": self.backups, "/settings": self.settings}
+                  "/review": self.review, "/income": self.income, "/deductions": self.deductions,
+                  "/ledger": self.ledger, "/summary": self.summary, "/summary.pdf": self.summary_pdf, "/backups": self.backups, "/settings": self.settings}
         if path in routes:
             return routes[path](sess)
         self.send("<h1>Not found</h1>", 404)
@@ -188,7 +189,8 @@ class Handler(BaseHTTPRequestHandler):
         actions = {"/logout": self.logout, "/stack": self.act_stack, "/upload": self.act_upload,
                    "/sync": self.act_sync, "/checklist": self.act_checklist, "/review": self.act_review,
                    "/backup": self.act_backup, "/settings": self.act_settings,
-                   "/paperless-setup": self.act_paperless_setup, "/read-numbers": self.act_read}
+                   "/paperless-setup": self.act_paperless_setup, "/read-numbers": self.act_read,
+                   "/by-hand": self.act_by_hand, "/ledger": self.act_ledger, "/summary": self.act_summary}
         if path in actions:
             return actions[path](form, sess)
         self.send("<h1>Not found</h1>", 404)
@@ -377,9 +379,83 @@ Income page.</p>
 blurry scans. Check every amount.</p></div>"""
         self.page("Review queue", body, sess)
 
+    def totals_table(self, sess, groups: list[dict]) -> str:
+        rows = ""
+        for g in groups:
+            docs = ""
+            for d in g["documents"]:
+                remove = (" " + self.button(sess, "/by-hand", "Remove", {"id": d["id"], "do": "remove"}, plain=True)
+                          if d.get("by_hand") else "")
+                docs += f"<li>{esc(d['document'])}: {esc(d['value'])}{remove}</li>"
+            rows += (f"<tr><td>{esc(g['form'])}</td><td><details><summary>{esc(g['field'])}</summary>"
+                     f"<ul>{docs}</ul></details></td><td style='text-align:right'><b>{g['total']:,.2f}</b></td></tr>")
+        return (f'<table><tr><th>Form</th><th>Box</th><th style="text-align:right">Total</th></tr>'
+                f'{rows or "<tr><td colspan=3 class=mute>No approved amounts yet.</td></tr>"}</table>')
+
+    def pending_note(self, year: int) -> str:
+        pending = sum(1 for i in self.queue(year) if i.get("status") == "pending")
+        return (f'<p class="warn">{pending} amounts still wait in the <a href="/review?year={year}">review queue</a>'
+                " and are not counted here.</p>") if pending else ""
+
+    def deductions(self, sess):
+        year = self.year()
+        options = "".join(f"<option>{esc(c)}</option>" for c in extract.HAND_CATEGORIES)
+        body = f"""<div class="card">{self.pending_note(year)}{self.totals_table(sess, extract.income_summary(year, "deduction"))}
+<p class="mute">1098 and 1098-T amounts come from the review queue. Add receipts and gifts below.</p></div>
+<div class="card"><h2>Add an amount by hand</h2><form method="post" action="/by-hand?year={year}">{self.csrf(sess)}
+<p><select name="category">{options}</select> <input name="description" placeholder="What it was, e.g. Red Cross gift"
+size="28"> <input name="amount" placeholder="0.00" size="10" inputmode="decimal"> <button>Add</button></p></form>
+<p class="mute">Keep the receipt in TaxVault under 03-Receipts or 02-Deductions.</p></div>"""
+        self.page("Deductions", body, sess)
+
+    def ledger(self, sess):
+        year = self.year()
+        led = ledger.summary(year)
+        def rows(items):
+            return "".join(f"<tr><td>{esc(r['account'])}</td><td style='text-align:right'>{r['total']:,.2f}</td></tr>"
+                           for r in items)
+        problems = "".join(f'<p class="bad">{esc(p)}</p>' for p in led["problems"])
+        table = (f"<table><tr><th>Account</th><th style='text-align:right'>Total</th></tr>{rows(led['income'])}"
+                 f"{rows(led['expenses'])}</table><p class='mute'>From {esc(', '.join(led['files']))}."
+                 f" {led['skipped']} lines from other years or without an amount were left out.</p>"
+                 if led["files"] else "<p class='mute'>No GnuCash export for this year yet.</p>")
+        body = f"""<div class="card">{problems}{table}</div>
+<div class="card"><h2>Add a GnuCash export</h2><p>In GnuCash choose <b>File &gt; Export &gt; Export Transactions
+to CSV</b>, pick all accounts and the dates of {year}, then add the file here.</p>
+<form method="post" action="/ledger?year={year}" enctype="multipart/form-data">{self.csrf(sess)}
+<input type="file" name="files" accept=".csv"> <button>Add</button></form>
+<p class="mute">Saved in <code>{esc(ledger.ledger_dir(year))}</code>. Totals are also written there as
+<code>{ledger.OUTPUT_PREFIX}{year}.csv</code> for LibreOffice Calc.</p></div>"""
+        self.page("Ledger", body, sess)
+
+    def summary(self, sess):
+        year = self.year()
+        pdf = config.vault_path() / str(year) / "08-Workpapers" / f"summary-{year}.pdf"
+        link = (f' <a class="btn" href="/summary.pdf?year={year}">Download the PDF</a>' if pdf.exists() else "")
+        preview = summary.build_html(year)
+        inner = preview[preview.index("<body>") + 6:preview.index("</body>")]
+        body = f"""<div class="card"><p>{self.button(sess, "/summary", "Make the summary PDF")}{link}</p>
+{self.job_note("summary")}<p class="mute">Saved in 08-Workpapers. Print it or keep it with your return.</p></div>
+<div class="card">{inner}</div>"""
+        self.page("Summary", body, sess)
+
+    def summary_pdf(self, sess):
+        year = self.year()
+        pdf = config.vault_path() / str(year) / "08-Workpapers" / f"summary-{year}.pdf"
+        if not pdf.exists():
+            return self.send("<p>No PDF yet.</p>", 404)
+        data = pdf.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/pdf")
+        self.send_header("Content-Disposition", f'attachment; filename="tax-summary-{year}.pdf"')
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
     def income(self, sess):
         year = self.year()
-        groups = extract.income_summary(year)
+        groups = extract.income_summary(year, "income")
         rows = ""
         for g in groups:
             docs = "".join(f"<li>{esc(d['document'])}: {esc(d['value'])}</li>" for d in g["documents"])
@@ -489,6 +565,30 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
             return text
         run_job("read", read)
         self.redirect(f"/review?year={self.year()}", "Reading documents.")
+
+    def act_by_hand(self, form, sess):
+        year = self.year()
+        with LOCK:
+            if form.get("do") == "remove":
+                msg = extract.remove_by_hand(year, form.get("id", ""))
+            else:
+                msg = extract.add_by_hand(year, form.get("category", ""), form.get("description", "").strip(),
+                                          form.get("amount", ""))
+        self.redirect(f"/deductions?year={year}", msg)
+
+    def act_ledger(self, form, sess):
+        year = self.year()
+        msgs = [ledger.save_upload(year, name, data or b"") for name, data in form.get("_files", [])]
+        self.redirect(f"/ledger?year={year}", " ".join(msgs) or "No file chosen.")
+
+    def act_summary(self, form, sess):
+        year = self.year()
+
+        def make():
+            r = summary.make_packet(year)
+            return r["error"] or f"PDF saved: {r['pdf']}"
+        run_job("summary", make)
+        self.redirect(f"/summary?year={year}", "Making the PDF.")
 
     def act_backup(self, form, sess):
         def make():
