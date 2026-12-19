@@ -195,11 +195,11 @@ Save them in KeePassXC. Never paste them into a chat or an email.
 
 **8. Open the Control Panel** at <http://localhost:8800> and sign in with `PANEL_PASSWORD`.
 
-**Optional: the local AI.** Downloads Ollama's install script to a file, lets you read it,
-then installs it and the `llama3.2:1b` model.
+**Optional: the AI assistant.** One step: Ollama, the AI models for your edition, Hermes and a
+desktop icon. It asks once before it starts.
 
 ```
-taxsuite ai-setup
+taxsuite assistant-setup
 ```
 
 **Optional: use the panel from your phone on the home Wi-Fi.**
