@@ -8,3 +8,5 @@ User=%i
 ExecStart=/usr/bin/taxsuite backup --auto
 Nice=10
 IOSchedulingClass=idle
+MemoryHigh=700M
+MemoryMax=1200M

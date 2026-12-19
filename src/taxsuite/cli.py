@@ -285,6 +285,112 @@ def cmd_doctor(args) -> int:
     return 1 if fails else 0
 
 
+def cmd_memory_fix(args) -> int:
+    """Turn on the memory caps: the kernel's memory controller, and the local AI's cap."""
+    from . import doctor
+    changed = False
+    try:
+        has_memory = "memory" in doctor.CGROUP_CONTROLLERS.read_text().split()
+    except OSError:
+        has_memory = False
+    if has_memory:
+        say("Container memory caps: already on.")
+    else:
+        say("Turning on container memory caps in the Pi's boot settings (a backup copy is kept)...")
+        if subprocess.run(["sudo", "/usr/lib/taxsuite/taxsuite-helper", "memory-cgroup"]).returncode != 0:
+            return 1
+        changed = True
+    if shutil.which("ollama"):
+        say("Setting the local AI's memory cap...")
+        subprocess.run(["sudo", "/usr/lib/taxsuite/taxsuite-helper", "ollama-tuning"])
+    config.write_stack_env(config.load_settings())
+    if changed:
+        say("")
+        say("Done. Restart the Pi (Settings > Pi > Restart, or  sudo reboot ), then run  taxsuite doctor  again.")
+    else:
+        say("Applying the caps to the containers...")
+        stack.up()
+        say("Done.")
+    return 0
+
+
+def cmd_restic_setup(args) -> int:
+    from . import restic
+    if not restic.installed():
+        say("restic is not installed. Run:  sudo apt install restic")
+        return 1
+    drives = backup.usb_drives()
+    dest = args.drive or (drives[0] if len(drives) == 1 else None)
+    if not dest:
+        say("Plug in one USB drive, or name it:  taxsuite restic-setup /media/<you>/<drive>")
+        say("Drives found: " + (", ".join(drives) or "none"))
+        return 1
+    try:
+        made = restic.setup(dest)
+    except restic.ResticError as exc:
+        say(str(exc))
+        return 1
+    say(("Made" if made["created"] else "Found") + f" the encrypted USB backup in {made['repo']}")
+    if made["new_password"]:
+        say("")
+        say("Its password (also in  taxsuite logins ). Write it on paper or save it in KeePassXC NOW.")
+        say("Without it the USB backup cannot be opened, for example if the SD card dies:")
+        say("")
+        say("    " + restic.password())
+        say("")
+    say("Leave the drive plugged in. The first USB backup runs tonight at 2:30 AM.")
+    say("To make one now:  taxsuite backup --auto")
+    return 0
+
+
+def cmd_restic_list(args) -> int:
+    from . import restic
+    try:
+        snaps = restic.snapshots()
+    except restic.ResticError as exc:
+        say(str(exc))
+        return 1
+    if not snaps:
+        say("No snapshots to show. Is the USB drive plugged in, and was  taxsuite restic-setup  run?")
+        return 1
+    for s in snaps:
+        say(f"{s['id']}  {s['when']}  {s['tags']}")
+    return 0
+
+
+def cmd_restic_restore(args) -> int:
+    from . import restic
+    try:
+        dest = restic.restore(args.snapshot)
+    except (restic.ResticError, FileExistsError) as exc:
+        say(str(exc))
+        return 1
+    say(f"Copied into {dest}. Your current files were not touched.")
+    return 0
+
+
+def cmd_trip_maps(args) -> int:
+    from . import trips
+    say("Downloading the U.S. state map from the Census Bureau (about 1 MB)...")
+    try:
+        say("Saved " + trips.download_map())
+    except (OSError, ValueError) as exc:
+        say(f"Could not get it: {exc}")
+        return 1
+    return 0
+
+
+def cmd_alert_test(args) -> int:
+    from . import notify
+    s = config.load_settings()
+    if not s.get("ntfy_topic"):
+        say("Turn on phone alerts in Settings first.")
+        return 1
+    ok = notify.send("Tax Suite test", "Phone alerts work.", 3, "white_check_mark", s, force=True)
+    say("Sent. Check the ntfy app on your phone." if ok else "Could not send. Is the Pi online?")
+    return 0 if ok else 1
+
+
 def cmd_firewall(args) -> int:
     """Let other devices on the home network reach the panel, and nobody else."""
     if not shutil.which("ufw"):
@@ -322,6 +428,18 @@ def main(argv=None) -> int:
     p.set_defaults(func=cmd_packet)
     p = sub.add_parser("doctor", help="check every part and print a report that is safe to share")
     p.set_defaults(func=cmd_doctor)
+    sub.add_parser("memory-fix", help="turn on the memory caps that keep the Pi from freezing").set_defaults(
+        func=cmd_memory_fix)
+    p = sub.add_parser("restic-setup", help="set up nightly encrypted backups on a USB drive")
+    p.add_argument("drive", nargs="?", help="the drive's folder, e.g. /media/you/USB")
+    p.set_defaults(func=cmd_restic_setup)
+    sub.add_parser("restic-list", help="list the backups on the USB drive").set_defaults(func=cmd_restic_list)
+    p = sub.add_parser("restic-restore", help="copy one USB backup into ~/TaxSuite-Restore")
+    p.add_argument("snapshot", help="its ID from  taxsuite restic-list, or latest")
+    p.set_defaults(func=cmd_restic_restore)
+    sub.add_parser("trip-maps", help="download the state map used to import GPS trips").set_defaults(
+        func=cmd_trip_maps)
+    sub.add_parser("alert-test", help="send a test phone alert").set_defaults(func=cmd_alert_test)
     p = sub.add_parser("demo", help="open a separate panel with made-up sample papers (port 8801)")
     p.add_argument("--lan", action="store_true", help="let phones and other computers at home open it")
     p.add_argument("--reset", action="store_true", help="start over with fresh sample data")
@@ -349,7 +467,7 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("backup", help="make a backup file")
     p.add_argument("dest", nargs="?", help="folder to write it to (default ~/TaxSuite-Backups)")
-    p.add_argument("--auto", action="store_true", help="the nightly backup (keeps the newest 7 automatic ones)")
+    p.add_argument("--auto", action="store_true", help="the nightly backup (keeps the newest 7 automatic ones, 2 with a USB backup)")
 
     def do_backup(a):
         if a.auto:

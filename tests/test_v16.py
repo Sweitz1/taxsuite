@@ -44,7 +44,7 @@ class FakeClient:
     def get_document(self, doc_id):
         return dict(self.state[doc_id])
 
-    def sort_document(self, doc_id, type_name, date, year):
+    def sort_document(self, doc_id, type_name, date, year, state=""):
         self.sorted[doc_id] = (type_name, date, year)
         self.state[doc_id] = {"document_type": type_name, "created": date, "custom_fields": [{"field": 1, "value": year}]}
 

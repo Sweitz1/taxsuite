@@ -407,6 +407,43 @@ You can pick another assistant model in Settings, under AI model for the assista
 **Download the chosen models now**. The assistant only talks with you; it never changes your
 numbers. Bigger models answer better but are slower and need more memory.
 
+## Keeping the Pi running smoothly (1.9)
+
+- **Memory caps.** Each container has a memory cap (Paperless 2.5 GB, its broker 256 MB,
+  Docassemble 2 GB, DocuSeal 768 MB), the local AI is capped at 4.5 GB and unloads after 10 idle
+  minutes, and the panel and the nightly backup have small caps too. A big OCR job slows down
+  instead of freezing the Pi. `taxsuite doctor` shows whether the caps are on. If it says
+  "Memory caps (containers): off", run `taxsuite memory-fix` and restart the Pi. That command
+  keeps a backup of the Pi's boot settings before it adds `cgroup_enable=memory`.
+- **Nightly USB backup (restic).** Plug in a USB drive and run `taxsuite restic-setup` once. It
+  shows a password: **write it down or save it in KeePassXC**, because the USB backup cannot be
+  opened without it. Leave the drive plugged in. Each night the backup saves only what changed,
+  encrypted, and keeps the last 7 days, 4 weeks and 12 months. With it on, the SD card keeps only
+  its newest 2 backup files, so the card no longer fills up. `taxsuite restic-list` lists the
+  backups, and `taxsuite restic-restore ID` copies one into `~/TaxSuite-Restore/` without touching
+  your current files. The Backups page shows the status.
+- **Phone alerts (ntfy).** In Settings, under Phone alerts, tick Send phone alerts and press Save.
+  Install the free ntfy app on your phone and subscribe to the topic shown. You get an alert when a
+  backup fails, when a due date is 14 or 3 days away (and on the day), and once a day when receipts
+  or amounts wait for you. Alerts never hold amounts, names, document titles or file paths. They pass
+  through the ntfy server (ntfy.sh by default). This is the only thing the suite sends out of your
+  home, and it is off until you turn it on.
+
+## IFTA from receipts and trip files (1.9)
+
+- **State field.** Paperless gets a **State** field (press Set up Paperless document types in
+  Settings once after upgrading). When a truck fuel or toll receipt sorts itself, the state is read
+  from the receipt's address and filled in.
+- **Fuel from your receipts.** For truck fuel receipts the state, gallons (litres are turned into
+  gallons) and cost wait at the top of the IFTA / IRP page. Check them against the paper, fix
+  anything, and press **Add to fuel log**. Nothing is counted before you do.
+- **Import trip miles.** On the IFTA / IRP page, choose a CSV from a trip app or ELD that lists
+  miles per state (columns for date, state and miles or km), or a GPX track from a GPS app. GPS
+  files need the free U.S. state map from the Census Bureau once (press **Get the state map**, or
+  run `taxsuite trip-maps`, about 1 MB). The miles are shown for you to check against your
+  odometer before **Add these miles**. Miles in Canada or Mexico are not on that map: they are
+  shown apart for you to add by hand. Gaps in a GPS track longer than 100 miles are not counted.
+
 ## Optional extras
 
 - **1099-B**: brokerage totals (proceeds, cost basis, wash sales) are read like the other forms.
@@ -438,6 +475,11 @@ numbers. Bigger models answer better but are slower and need more memory.
 | `taxsuite ifta-report 2025` | Saves the IFTA quarters and IRP miles as CSV files |
 | `taxsuite backup [folder]` | Makes one backup file and checks it |
 | `taxsuite backup-usb [drive]` | Makes a backup and an encrypted copy on a USB drive |
+| `taxsuite restic-setup [drive]` | Sets up nightly encrypted backups on a USB drive (only changes saved) |
+| `taxsuite restic-list` / `restic-restore ID` | Lists the USB backups / copies one into ~/TaxSuite-Restore |
+| `taxsuite memory-fix` | Turns on the memory caps that keep the Pi from freezing |
+| `taxsuite trip-maps` | Downloads the state map for importing GPS trips |
+| `taxsuite alert-test` | Sends a test phone alert |
 | `taxsuite assistant-setup` | Installs Ollama, both models, Hermes and the Desktop icon |
 | `taxsuite hermes-setup` | Installs only Hermes and points it at the local AI |
 | `taxsuite docassemble-install` | Puts the checklist interview into Docassemble |

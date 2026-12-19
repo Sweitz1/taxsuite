@@ -43,8 +43,15 @@ passwords or tax data, so it is safe to copy into a chat.
 - **Library: pypdf / img2pdf** WARN: run `sudo apt install python3-pypdf python3-img2pdf`.
 - **Group: taxsuite-admin** WARN: the Restart buttons in Settings will not work until the owner logs
   out and back in after setup.
+- **Memory caps (containers)** FAIL or **Memory cap (local AI)** WARN: run `taxsuite memory-fix`, then
+  restart the Pi if it says so.
+- **USB backup (restic)** WARN "drive not plugged in": plug the USB drive back in and leave it there.
 
 ## Common questions
+- The Pi freezes or is very slow while documents are read: run `taxsuite doctor` and check the memory lines.
+- Get files back from the USB backup: `taxsuite restic-list`, then `taxsuite restic-restore ID`. Files go into
+  a new folder in `~/TaxSuite-Restore`; nothing current is overwritten.
+- Phone alerts: Settings > Phone alerts, then subscribe to the topic in the free ntfy app.
 - Forgot the panel password: `taxsuite reset-panel-password` (shows a new one).
 - Where are the logins for Paperless: `taxsuite logins`. Save them in KeePassXC; never paste them in chat.
 - A receipt was sorted wrong: see the receipts skill (Undo on the Receipts page).

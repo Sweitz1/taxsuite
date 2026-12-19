@@ -83,6 +83,7 @@ DOCUMENT_TYPES = {
 
 UNSORTED = "00-Unsorted"
 TAX_YEAR_FIELD = "Tax Year"
+STATE_FIELD = "State"  # where a fuel or toll receipt was paid (two letters), for IFTA
 
 DEFAULT_CHECKLIST = [
     "W-2 from each employer",

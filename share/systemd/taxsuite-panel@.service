@@ -10,6 +10,9 @@ Restart=on-failure
 RestartSec=5
 # No NoNewPrivileges: the power buttons use sudo with the fixed taxsuite-helper actions.
 PrivateTmp=yes
+# Memory cap (building a big preparer packet is the most it needs).
+MemoryHigh=600M
+MemoryMax=900M
 ProtectSystem=full
 
 [Install]

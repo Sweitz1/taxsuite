@@ -19,7 +19,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, ai, backup, config, devices, docassemble, extract, family, filing, highlights, preparer, receipts, hermes, insights, ifta, interview, perdiem, records, tls, ledger, paperless, stack, summary, vault
+from . import __version__, ai, backup, config, notify, restic, trips, devices, docassemble, extract, family, filing, highlights, preparer, receipts, hermes, insights, ifta, interview, perdiem, records, tls, ledger, paperless, stack, summary, vault
 
 SESSION_HOURS = 12
 MAX_UPLOAD = 60 * 1024 * 1024
@@ -251,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
                    "/paperless-setup": self.act_paperless_setup, "/read-numbers": self.act_read,
                    "/by-hand": self.act_by_hand, "/interview": self.act_interview,
                    "/ai-suggest": self.act_ai_suggest, "/admin": self.act_admin, "/da-install": self.act_da_install, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/perdiem": self.act_perdiem, "/ifta": self.act_ifta, "/trucks": self.act_trucks, "/farm": self.act_farm, "/renewals": self.act_renewals,
-                   "/people": self.act_people, "/ready": self.act_ready, "/packet": self.act_packet, "/receipts": self.act_receipts, "/highlight": self.act_highlight, "/scan": self.act_scan, "/devices": self.act_devices, "/print": self.act_print, "/family-link": self.act_family_link, "/pull-model": self.act_pull_model, "/https": self.act_https,
+                   "/people": self.act_people, "/ready": self.act_ready, "/packet": self.act_packet, "/receipts": self.act_receipts, "/highlight": self.act_highlight, "/scan": self.act_scan, "/devices": self.act_devices, "/print": self.act_print, "/family-link": self.act_family_link, "/alerts": self.act_alerts, "/pull-model": self.act_pull_model, "/https": self.act_https,
                    "/equipment": self.act_equipment, "/estimated": self.act_estimated, "/capture": self.act_capture, "/ledger": self.act_ledger, "/summary": self.act_summary}
         if path in actions:
             return actions[path](form, sess)
@@ -393,6 +393,9 @@ on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></
             return ["No nightly backup has run yet. Run  taxsuite setup  once more to turn them on."]
         if not st.get("ok"):
             return [f"The nightly backup on {st['when'][:10]} failed: {st.get('error', '')}"]
+        usb = st.get("usb")
+        if usb and not usb.get("ok"):
+            return [f"The USB backup on {usb['when'][:10]} failed: {usb.get('error', '')}"]
         when = datetime.datetime.fromisoformat(st["when"])
         if datetime.datetime.now() - when > datetime.timedelta(days=2):
             return [f"The last nightly backup was on {st['when'][:10]}. Is the Pi turned off at night?"]
@@ -731,7 +734,9 @@ Miles</th><th></th></tr>{rows or "<tr><td colspan=5 class=mute>None yet.</td></t
             + self.button(sess, "/ifta", "Remove", {"do": "remove", "kind": kind, "id": r["id"]}, plain=True)
             + "</td></tr>" for kind, r in recent)
         quarters = "".join(f'<option value="{n}" {"selected" if n == quarter else ""}>Q{n}</option>' for n in (1, 2, 3, 4))
-        body = f"""<div class="card"><h2>Add miles</h2><form method="post" action="/ifta?year={year}">{self.csrf(sess)}
+        default_truck = truck or (trucks[0] if trucks else "Truck 1")
+        body = f"""{self.fuel_suggestions_card(sess, year, default_truck)}{self.trip_import_card(sess, year, default_truck)}
+<div class="card"><h2>Add miles</h2><form method="post" action="/ifta?year={year}">{self.csrf(sess)}
 <input type="hidden" name="do" value="miles"><p><input type="date" name="date" value="{today}">
 <input name="truck" placeholder="Truck" size="8" value="{esc(truck or (trucks[0] if trucks else 'Truck 1'))}">
 <select name="jurisdiction">{states}</select> <input name="miles" placeholder="Miles" size="7" inputmode="decimal">
@@ -766,6 +771,67 @@ From <input type="date" name="irp_start" value="{irp_start}"> to <input type="da
 <div class="card"><h2>Latest entries</h2><table><tr><th>Date</th><th>Truck</th><th>State</th><th>Amount</th><th></th><th></th></tr>
 {recent_rows or "<tr><td colspan=6 class=mute>None yet.</td></tr>"}</table></div>"""
         self.page("IFTA / IRP", body, sess)
+
+    def fuel_suggestions_card(self, sess, year: int, truck: str) -> str:
+        waiting = ifta.pending_fuel(year)
+        if not waiting:
+            return ""
+        host = (self.headers.get("Host") or "localhost").split(":")[0]
+        rows = ""
+        for r in waiting:
+            states = "".join(f'<option {"selected" if c == r.get("jurisdiction") else ""}>{c}</option>' for c in ifta.ALL)
+            pick = "" if r.get("jurisdiction") else '<option value="" selected>State?</option>'
+            doc = (f'<a href="http://{esc(host)}:8000/documents/{int(r["doc_id"])}/details" target="_blank" '
+                   f'rel="noopener">{esc(r["title"])}</a>')
+            rows += (f'<tr><td>{doc}</td><td><form method="post" action="/ifta?year={year}" class="inline">{self.csrf(sess)}'
+                     f'<input type="hidden" name="id" value="{esc(r["id"])}">'
+                     f'<input type="date" name="date" value="{esc(r.get("date") or "")}" required> '
+                     f'<input name="truck" value="{esc(truck)}" size="8"> <select name="jurisdiction">{pick}{states}</select> '
+                     f'<input name="gallons" value="{esc(r.get("gallons") or "")}" placeholder="Gallons" size="7" inputmode="decimal"> '
+                     f'<input name="cost" value="{esc(r.get("cost") or "")}" placeholder="Cost" size="8" inputmode="decimal"> '
+                     f'<button name="do" value="fuel-accept">Add to fuel log</button> '
+                     f'<button name="do" value="fuel-skip" class="plain">Skip</button></form></td></tr>')
+        return f"""<div class="card"><h2>Fuel from your receipts ({len(waiting)})</h2>
+<p>These truck fuel receipts were sorted by themselves. The state and gallons were read from the receipt: check
+them against the paper, fix anything wrong, then press Add to fuel log. Nothing is counted before you do.</p>
+<table><tr><th>Receipt</th><th>Date, truck, state, gallons, cost</th></tr>{rows}</table></div>"""
+
+    def trip_import_card(self, sess, year: int, truck: str) -> str:
+        preview = trips.load_preview()
+        if preview:
+            rows = "".join(f"<tr><td>{esc(r['date'])}</td><td>{esc(r['jurisdiction'])}</td>"
+                           f"<td style='text-align:right'>{r['miles']:,.1f}</td></tr>" for r in preview["rows"])
+            outside = sum(r["miles"] for r in preview.get("outside", []))
+            notes = []
+            if outside:
+                notes.append(f"{outside:,.1f} miles were outside the U.S. state map (Canada, Mexico or water). "
+                             "Add those by hand below.")
+            if preview.get("gaps"):
+                notes.append(f"The GPS track has {preview['gaps']} gap(s) longer than {trips.MAX_GAP_MILES} miles. "
+                             "Those miles are not counted: compare the total with your odometer.")
+            if preview.get("skipped"):
+                notes.append(f"{len(preview['skipped'])} line(s) could not be read (lines "
+                             + ", ".join(map(str, preview["skipped"][:10])) + ").")
+            note_html = "".join(f"<p class='warn'>{esc(n)}</p>" for n in notes)
+            return f"""<div class="card"><h2>Check the imported miles</h2>
+<p>From <b>{esc(preview.get("file", ""))}</b>: <b>{preview["total"]:,.1f}</b> miles. Compare them with your trip
+sheet or odometer. Nothing is added until you press Add these miles.</p>{note_html}
+<table><tr><th>Date</th><th>State</th><th style="text-align:right">Miles</th></tr>
+{rows or "<tr><td colspan=3 class=mute>No miles found.</td></tr>"}</table>
+<form method="post" action="/ifta?year={year}">{self.csrf(sess)}<p>Truck <input name="truck" value="{esc(truck)}" size="8">
+<button name="do" value="import-add">Add these miles</button>
+<button name="do" value="import-cancel" class="plain">Cancel</button></p></form></div>"""
+        map_line = ("" if trips.have_map() else
+                    f"<p class='mute'>For GPS files the free U.S. state map is needed once (about 1 MB, from the "
+                    f"Census Bureau): {self.button(sess, '/ifta', 'Get the state map', {'do': 'get-map'}, plain=True)}</p>"
+                    f"{self.job_note('maps')}")
+        return f"""<div class="card"><h2>Import trip miles</h2>
+<form method="post" action="/ifta?year={year}" enctype="multipart/form-data">{self.csrf(sess)}
+<input type="hidden" name="do" value="import"><p><input type="file" name="file" accept=".gpx,.csv,.txt">
+Day (for GPS files without times) <input type="date" name="day" value="{datetime.date.today().isoformat()}">
+<button>Read the file</button></p></form>
+<p class="mute">A CSV with miles per state from your trip app or ELD, or a GPX track from a GPS app. You check
+the miles before they are added.</p>{map_line}</div>"""
 
     def perdiem_estimate(self, year: int) -> str:
         e = perdiem.estimate(year)
@@ -998,7 +1064,8 @@ income is from farming, there is a single January payment instead. Check state d
             text = highlights.marked(snip.get("text", ""), snip.get("marks", []))
             doc = (f'<a href="http://{esc(host)}:8000/documents/{int(e["doc_id"])}/details" target="_blank" '
                    f'rel="noopener">{esc(e["title"])}</a>')
-            rows += (f'<tr{self.hl_style(hl)}><td>{esc(e.get("date") or "no date")}</td><td>{esc(e["type"])}</td>'
+            rows += (f'<tr{self.hl_style(hl)}><td>{esc(e.get("date") or "no date")}</td><td>{esc(e["type"])}'
+                     f'{(" <span class=mute>(" + esc(e["state"]) + ")</span>") if e.get("state") else ""}</td>'
                      f'<td style="text-align:right">{esc(e.get("total") or "")}</td><td>{doc}'
                      f'<details><summary class="mute">What was read (by {esc(e.get("how", ""))})</summary>'
                      f'<pre style="white-space:pre-wrap;font-size:.85rem">{text}</pre></details>'
@@ -1336,10 +1403,42 @@ federal return. Saved in <code>{esc(perdiem.log_path(year))}</code>.</p>
 Paperless export, in one file in <code>{esc(settings["backup_dir"])}</code>. Copy that file to a USB drive.</p>
 <p>{self.button(sess, "/backup", "Make a backup now")}</p>{self.job_note("backup")}
 <table><tr><th>File</th><th>Size</th><th>Made</th></tr>{rows}</table></div>
-<div class="card"><h2>Encrypted copy on a USB drive</h2><p>Plug in the drive, then in the Terminal run:</p>
+{self.usb_backup_card()}
+<div class="card"><h2>One-time encrypted copy on a USB drive</h2><p>Plug in the drive, then in the Terminal run:</p>
 <pre>taxsuite backup-usb</pre><p>It makes a backup and asks you for a passphrase to lock the USB copy. Save that
 passphrase in KeePassXC. Drives found now: {esc(", ".join(backup.usb_drives()) or "none")}</p></div>"""
         self.page("Backups", body, sess)
+
+    def usb_backup_card(self) -> str:
+        if not restic.installed():
+            return ("<div class='card'><h2>Nightly USB backup</h2><p>Needs restic. In the Terminal run:</p>"
+                    "<pre>sudo apt install restic</pre></div>")
+        if not restic.configured():
+            return ("<div class='card'><h2>Nightly USB backup</h2><p>Keeps encrypted backups on a USB drive that "
+                    "save only what changed, so a whole year fits in little more room than one backup. Leave the "
+                    "drive plugged in. To start, plug it in and run in the Terminal:</p><pre>taxsuite restic-setup</pre>"
+                    "<p>It shows a password to write down. Without it the USB backup cannot be opened.</p></div>")
+        st = restic.last_status()
+        if st is None:
+            line = "<p class='warn'>No USB backup yet. The first one runs tonight at 2:30 AM.</p>"
+        elif st.get("ok"):
+            line = (f"<p class='ok'>Last USB backup: {esc(st['when'][:16].replace('T', ' '))}, "
+                    f"{st.get('added_mb', 0)} MB new.</p>")
+        else:
+            line = f"<p class='bad'>The USB backup on {esc(st['when'][:10])} failed: {esc(st.get('error', ''))}</p>"
+        try:
+            snaps = restic.snapshots()[:15]
+        except (restic.ResticError, OSError, ValueError):
+            snaps = []
+        rows = "".join(f"<tr><td><code>{esc(x['id'])}</code></td><td>{esc(x['when'])}</td></tr>" for x in snaps)
+        here = restic.drive_present(restic.repo())
+        return f"""<div class="card"><h2>Nightly USB backup</h2>{line}
+<p>Drive: <code>{esc(restic.repo())}</code> {"" if here else "<span class='bad'>(not plugged in)</span>"}.
+The last 7 days, 4 weeks and 12 months are kept. With it on, the SD card keeps only its newest
+{backup.KEEP_AUTO_WITH_USB} backup files.</p>
+<table><tr><th>Snapshot</th><th>Made</th></tr>{rows or "<tr><td colspan=2 class=mute>None to show (is the drive plugged in?)</td></tr>"}</table>
+<p class="mute">To get files back, run <code>taxsuite restic-restore ID</code>. They are copied into a new folder in
+TaxSuite-Restore and your current files are not touched.</p></div>"""
 
     def settings(self, sess):
         s = config.load_settings()
@@ -1373,6 +1472,7 @@ Docassemble interview. {"Docassemble is on." if s["docassemble"] else "Turn Doca
 {self.button(sess, "/da-install", "Put the interview into Docassemble") if s["docassemble"] else ""}{self.job_note("da")}</div>
 {self.family_link_card(sess)}
 {self.devices_card(sess, s)}
+{self.alerts_card(sess, s)}
 <div class="card"><h2>AI assistant (Hermes Desktop)</h2>{self.ai_status_html(s)}
 <p>To install everything in one step, run <code>taxsuite assistant-setup</code> in the Terminal, then open
 <b>Tax Suite Assistant</b> from the Desktop. The assistant gets no terminal, web or file tools, so it cannot run
@@ -1386,6 +1486,40 @@ required> I'm sure</label> <button name="do" value="reboot" class="plain">Restar
 <div class="card"><h2>Logins</h2><p>Generated logins are in <code>{esc(config.LOGINS_FILE)}</code>. On the Pi,
 run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></div>"""
         self.page("Settings", body, sess)
+
+    def alerts_card(self, sess, s: dict) -> str:
+        on = notify.enabled(s)
+        topic = s.get("ntfy_topic", "")
+        how = (f"""<p>On your phone: install the free <b>ntfy</b> app (Play Store or App Store), press +, and
+subscribe to this topic{"" if s.get("ntfy_server", "").rstrip("/") == "https://ntfy.sh" else " on server " + esc(s["ntfy_server"])}:</p>
+<pre>{esc(topic)}</pre><p>Treat the topic like a password: anyone who knows it can read these alerts.</p>
+<p>{self.button(sess, "/alerts", "Send a test alert", {"do": "test"}, plain=True)}</p>""" if topic else "")
+        return f"""<div class="card"><h2>Phone alerts</h2><p>{"Alerts are on." if on else "Alerts are off."}
+They tell you when a backup fails, when a due date is 14 or 3 days away, and (once a day) when receipts or
+amounts wait for you. They never hold amounts, names or document titles.</p>
+<form method="post" action="/alerts?year={self.year()}">{self.csrf(sess)}
+<p><label><input type="checkbox" name="on" {"checked" if s.get("ntfy_on") else ""}> Send phone alerts</label></p>
+<p><label>ntfy server<br><input name="server" value="{esc(s.get("ntfy_server", "https://ntfy.sh"))}" size="30"></label></p>
+<p><button name="do" value="save">Save</button> <button name="do" value="new-topic" class="plain">Make a new topic</button></p></form>
+{how}<p class="mute">The alerts pass through the ntfy server (ntfy.sh is run by the ntfy project). That is
+the only thing the Tax Suite sends out of your home.</p></div>"""
+
+    def act_alerts(self, form, sess):
+        s = config.load_settings()
+        do = form.get("do")
+        if do == "test":
+            ok = notify.send("Tax Suite test", "Phone alerts work.", 3, "white_check_mark", s, force=True)
+            return self.redirect(f"/settings?year={self.year()}", "Test alert sent." if ok else
+                                 "The alert could not be sent. Is the Pi online? Is the server right?")
+        if do == "new-topic" or not s.get("ntfy_topic"):
+            s["ntfy_topic"] = notify.new_topic()
+        if do == "save":
+            s["ntfy_on"] = form.get("on") == "on"
+            server = form.get("server", "").strip().rstrip("/")
+            if re.fullmatch(r"https?://[A-Za-z0-9.-]+(:\d+)?(/[A-Za-z0-9._/-]*)?", server):
+                s["ntfy_server"] = server
+        config.save_settings(s)
+        self.redirect(f"/settings?year={self.year()}", "Saved." if do == "save" else "New topic made. Subscribe to it in the app.")
 
     # ---------- actions ----------
     def act_stack(self, form, sess):
@@ -1538,6 +1672,35 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
                                     form.get("gallons", ""), form.get("cost", ""), form.get("vendor", ""))
             elif do == "remove" and form.get("kind") in ("miles", "fuel"):
                 msg = ifta.remove(year, form["kind"], form.get("id", ""))
+            elif do == "fuel-accept":
+                msg = ifta.accept_fuel(year, form.get("id", ""), form.get("date", ""), form.get("truck", ""),
+                                       form.get("jurisdiction", ""), form.get("gallons", ""), form.get("cost", ""))
+            elif do == "fuel-skip":
+                msg = ifta.skip_fuel_suggestion(year, sid=form.get("id", ""))
+            elif do == "import":
+                files = form.get("_files", [])
+                if not files or not files[0][1]:
+                    msg = "Choose a file first."
+                else:
+                    try:
+                        trips.save_preview(trips.read_file(files[0][0], files[0][1], form.get("day", "")))
+                        msg = "Read. Check the miles below."
+                    except trips.TripError as exc:
+                        msg = str(exc)
+            elif do == "import-add":
+                msg = trips.accept_preview(form.get("truck", ""))
+            elif do == "import-cancel":
+                trips.clear_preview()
+                msg = "Import cancelled. Nothing was added."
+            elif do == "get-map":
+                def get_map():
+                    try:
+                        trips.download_map()
+                        return "The state map is ready."
+                    except (OSError, ValueError) as exc:
+                        return f"Could not get the map: {exc}"
+                run_job("maps", get_map)
+                msg = "Downloading the state map."
             elif do == "save":
                 files = ifta.save_reports(year, form.get("truck", ""))
                 msg = ("Saved " + ", ".join(files) + " in 10-Trucking/IFTA.") if files else "Nothing to save yet."
@@ -1697,7 +1860,13 @@ def sort_loop(every: int = 900) -> None:
     """Sort new receipts every 15 minutes while the panel runs (when turned on in Settings)."""
     while True:
         time.sleep(every)
-        if config.DEMO or not config.load_settings().get("auto_sort", True):
+        if config.DEMO:
+            continue
+        try:
+            notify.check()
+        except Exception:  # noqa: BLE001  alerts must never stop the panel
+            pass
+        if not config.load_settings().get("auto_sort", True):
             continue
         try:
             if paperless.ready():

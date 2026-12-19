@@ -133,7 +133,7 @@ class _SampleScans:
     def __init__(self, year):
         self.docs = [
             {"id": 901, "title": "Scan 0412", "year": year, "content":
-             f"PILOT TRAVEL CENTER (sample)\nDate: 10/14/{year}\nDIESEL 91.5 GAL\nTOTAL $356.76"},
+             f"PILOT TRAVEL CENTER (sample)\nZanesville, OH 43701\nDate: 10/14/{year}\nDIESEL 91.5 GAL\nTOTAL $356.76"},
             {"id": 902, "title": "Scan 0413", "year": year, "content":
              f"Rural King Supply (sample)\nMar 2, {year}\nHorse feed x4 72.00\nHay bale x10 60.00\nTotal 132.00"},
             {"id": 903, "title": "Scan 0414", "year": year, "content":
@@ -148,7 +148,7 @@ class _SampleScans:
     def get_document(self, doc_id):
         return {"document_type": None, "created": None, "custom_fields": []}
 
-    def sort_document(self, *args):
+    def sort_document(self, *args, **kwargs):
         pass
 
     def restore_document(self, *args):

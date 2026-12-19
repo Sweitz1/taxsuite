@@ -78,6 +78,9 @@ def bootstrap() -> dict:
     if vault.TAX_YEAR_FIELD not in fields:
         _request("POST", "/api/custom_fields/", {"name": vault.TAX_YEAR_FIELD, "data_type": "integer"})
         created["custom_fields"].append(vault.TAX_YEAR_FIELD)
+    if vault.STATE_FIELD not in fields:
+        _request("POST", "/api/custom_fields/", {"name": vault.STATE_FIELD, "data_type": "string"})
+        created["custom_fields"].append(vault.STATE_FIELD)
     from . import family
     tags = {t["name"] for t in _all("/api/tags/")}
     for person in family.people():
@@ -196,19 +199,24 @@ def get_document(doc_id: int) -> dict:
             "custom_fields": d.get("custom_fields") or []}
 
 
-def sort_document(doc_id: int, type_name: str, date: str | None, tax_year: int) -> None:
-    """Set the type, the date and the Tax Year field in one change."""
+def sort_document(doc_id: int, type_name: str, date: str | None, tax_year: int, state: str = "") -> None:
+    """Set the type, the date, the Tax Year field (and the State field, when known) in one change."""
     types = {d["name"]: d["id"] for d in _all("/api/document_types/")}
     if type_name not in types:
         raise PaperlessError(f"Paperless has no document type called {type_name}. Run Paperless setup in Settings.")
     body: dict = {"document_type": types[type_name]}
     if date:
         body["created"] = date
-    field = tax_year_field_id()
-    if field is not None:
+    ids = {f["name"]: f["id"] for f in _all("/api/custom_fields/")}
+    wanted = {}
+    if ids.get(vault.TAX_YEAR_FIELD) is not None:
+        wanted[ids[vault.TAX_YEAR_FIELD]] = int(tax_year)
+    if state and ids.get(vault.STATE_FIELD) is not None:
+        wanted[ids[vault.STATE_FIELD]] = state
+    if wanted:
         current = get_document(doc_id)["custom_fields"]
-        others = [{"field": c["field"], "value": c.get("value")} for c in current if c.get("field") != field]
-        body["custom_fields"] = others + [{"field": field, "value": int(tax_year)}]
+        others = [{"field": c["field"], "value": c.get("value")} for c in current if c.get("field") not in wanted]
+        body["custom_fields"] = others + [{"field": f, "value": v} for f, v in wanted.items()]
     _request("PATCH", f"/api/documents/{int(doc_id)}/", body)
 
 

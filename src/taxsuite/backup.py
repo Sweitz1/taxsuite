@@ -27,14 +27,19 @@ KEEP_AUTO = 7
 STATUS = config.DATA_DIR / "last-auto-backup.json"
 
 
-def create(dest_dir: str | None = None, include_paperless: bool = True, auto: bool = False) -> dict:
+KEEP_AUTO_WITH_USB = 2  # with restic backups on a USB drive, the SD card keeps only the newest 2
+
+
+def create(dest_dir: str | None = None, include_paperless: bool = True, auto: bool = False,
+           exported: bool | None = None) -> dict:
     settings = config.load_settings()
     dest = Path(dest_dir or settings["backup_dir"]).expanduser()
     dest.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M")
     target = dest / f"{AUTO_PREFIX if auto else 'taxsuite-backup_'}{stamp}.tar.gz"
 
-    exported = paperless_export() if include_paperless else False
+    if exported is None:
+        exported = paperless_export() if include_paperless else False
     sources = [
         (config.vault_path(settings), "TaxVault"),
         (config.CONFIG_DIR, "config"),
@@ -67,19 +72,37 @@ def list_backups() -> list[dict]:
 
 
 def auto_backup() -> dict:
-    """The nightly backup. Keeps the newest automatic backups only; backups you make yourself are never removed."""
+    """The nightly backup. Keeps the newest automatic backups only; backups you make yourself are never removed.
+
+    With a USB drive set up (taxsuite restic-setup), an encrypted restic snapshot is also made,
+    and the SD card then keeps only the newest 2 automatic files.
+    """
     import json
+    from . import notify, restic
     now = datetime.datetime.now().isoformat(timespec="seconds")
+    settings = config.load_settings()
     try:
-        made = create(auto=True)
+        exported = paperless_export()
+        made = create(auto=True, exported=exported)
+        usb = restic.nightly(settings) if restic.configured(settings) else None
+        keep = KEEP_AUTO_WITH_USB if usb and usb.get("ok") else KEEP_AUTO
         dest = Path(made["file"]).parent
         autos = sorted(dest.glob(AUTO_PREFIX + "*.tar.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
-        for old in autos[KEEP_AUTO:]:
+        for old in autos[keep:]:
             old.unlink()
             old.with_name(old.name + ".sha256").unlink(missing_ok=True)
-        status = {"ok": True, "when": now, "file": made["file"], "paperless_export": made["paperless_export"]}
+        status = {"ok": True, "when": now, "file": made["file"], "paperless_export": exported}
+        if usb is not None:
+            status["usb"] = usb
+            if not usb.get("ok"):
+                # The reason stays on the Pi (it can name folders); the alert says only where to look.
+                notify.send("USB backup did not run", "The nightly backup to the USB drive failed. The backup on "
+                            "the SD card was made. Open the Backups page on the Pi to see why.", priority=4,
+                            tags="warning")
     except Exception as exc:  # reported on the Home page
         status = {"ok": False, "when": now, "error": str(exc)}
+        notify.send("Nightly backup failed", "Open the Tax Suite Home page on the Pi to see why.", priority=4,
+                    tags="rotating_light")
     STATUS.parent.mkdir(parents=True, exist_ok=True)
     STATUS.write_text(json.dumps(status) + "\n")
     return status

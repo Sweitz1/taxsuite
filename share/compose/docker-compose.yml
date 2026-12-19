@@ -8,12 +8,15 @@ services:
   broker:
     image: docker.io/valkey/valkey:9.2.2-alpine
     restart: unless-stopped
+    mem_limit: ${TS_MEM_BROKER:-256m}
     volumes:
       - ${TS_DATA}/valkey:/data
 
   paperless:
     image: ghcr.io/paperless-ngx/paperless-ngx:3.6.2
     restart: unless-stopped
+    # Memory caps keep a big OCR job from freezing an 8 GB Pi (it slows down instead).
+    mem_limit: ${TS_MEM_PAPERLESS:-2560m}
     depends_on:
       - broker
     ports:
@@ -37,6 +40,7 @@ services:
     image: docker.io/jhpyle/docassemble:1.10.22
     profiles: ["docassemble"]
     restart: unless-stopped
+    mem_limit: ${TS_MEM_DOCASSEMBLE:-2g}
     stop_grace_period: 1m30s
     ports:
       - "${TS_BIND:-0.0.0.0}:8080:80"
@@ -51,6 +55,7 @@ services:
     image: docker.io/docuseal/docuseal:3.4.3
     profiles: ["docuseal"]
     restart: unless-stopped
+    mem_limit: ${TS_MEM_DOCUSEAL:-768m}
     ports:
       - "${TS_BIND:-0.0.0.0}:3000:3000"
     volumes:

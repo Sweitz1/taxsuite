@@ -237,3 +237,82 @@ def save_reports(year: int, truck: str = "") -> list[str]:
             w.writerow(["Total", "", rep["total_miles"], 100])
         out.append(path.name)
     return out
+
+
+# ---------- fuel read from sorted receipts (waits for the owner) ----------
+# Automatic receipt sorting reads the state and gallons from truck fuel receipts.
+# They wait here until the owner checks them on the IFTA page and adds them to the fuel log.
+
+SUGGESTIONS = "fuel-from-receipts.json"
+
+
+def _suggestions_path(year: int) -> Path:
+    return folder(year) / SUGGESTIONS
+
+
+def load_suggestions(year: int) -> list[dict]:
+    import json
+    try:
+        return json.loads(_suggestions_path(year).read_text())
+    except (OSError, ValueError):
+        return []
+
+
+def _save_suggestions(year: int, rows: list[dict]) -> None:
+    import json
+    path = _suggestions_path(year)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(rows, indent=1) + "\n")
+    tmp.replace(path)
+
+
+def suggest_fuel(year: int, doc_id: int, title: str, date: str, state: str, gallons: str, cost: str) -> None:
+    rows = load_suggestions(year)
+    if any(r["doc_id"] == doc_id for r in rows):
+        return
+    rows.append({"id": f"r{doc_id}", "doc_id": doc_id, "title": title[:80], "date": date, "jurisdiction": state,
+                 "gallons": gallons, "cost": cost.replace(",", ""), "status": "pending",
+                 "added": datetime.datetime.now().isoformat(timespec="seconds")})
+    _save_suggestions(year, rows)
+
+
+def pending_fuel(year: int) -> list[dict]:
+    return [r for r in load_suggestions(year) if r.get("status") == "pending"]
+
+
+def skip_fuel_suggestion(year: int, doc_id: int | None = None, sid: str = "") -> str:
+    rows = load_suggestions(year)
+    for r in rows:
+        if r.get("status") == "pending" and (r["doc_id"] == doc_id or r["id"] == sid):
+            r["status"] = "skipped"
+            _save_suggestions(year, rows)
+            return "Skipped. Nothing was added to the fuel log."
+    return "Nothing to skip."
+
+
+def accept_fuel(year: int, sid: str, date: str, truck: str, jurisdiction: str, gallons: str, cost: str) -> str:
+    """The owner checked (and maybe corrected) one receipt's fuel and adds it to the fuel log."""
+    rows = load_suggestions(year)
+    row = next((r for r in rows if r["id"] == sid and r.get("status") == "pending"), None)
+    if row is None:
+        return "That receipt was already added or skipped."
+    msg = add_fuel(date, truck, jurisdiction, gallons, cost, row["title"])
+    if not msg.startswith("Added"):
+        return msg
+    row.update({"status": "added", "date": date, "jurisdiction": jurisdiction.strip().upper(), "gallons": gallons,
+                "truck": truck, "reviewed": datetime.datetime.now().isoformat(timespec="seconds")})
+    _save_suggestions(year, rows)
+    return msg
+
+
+def add_imported_miles(rows: list[dict], truck: str, trip: str) -> tuple[int, list[str]]:
+    """Add rows of {date, jurisdiction, miles} (from a trip import the owner checked)."""
+    added, problems = 0, []
+    for r in rows:
+        msg = add_miles(r["date"], truck, r["jurisdiction"], str(r["miles"]), "", trip)
+        if msg.startswith("Added"):
+            added += 1
+        else:
+            problems.append(f"{r['date']} {r['jurisdiction']}: {msg}")
+    return added, problems

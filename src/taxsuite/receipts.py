@@ -15,7 +15,7 @@ import json
 import re
 from pathlib import Path
 
-from . import ai, config, extract, paperless
+from . import ai, config, extract, ifta, paperless
 
 MONTHS = {m: i + 1 for i, m in enumerate(
     ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])}
@@ -53,6 +53,44 @@ _RULE_RE = {t: [re.compile(r"(?<![a-z])" + re.escape(w) + r"(?![a-z])", re.I) fo
             for t, words in RULES.items()}
 # A more specific phrase wins over a general one ("dyed diesel" is farm fuel, not truck fuel).
 _SPECIFIC = {"Farm - Fuel": 3}
+
+# Receipt types that get the State field (where it was paid) for IFTA.
+STATE_TYPES = {"Truck - Fuel Receipt", "Truck - Tolls Scales Parking"}
+FUEL_TYPE = "Truck - Fuel Receipt"
+STATE_NAMES = {
+    "alabama": "AL", "arizona": "AZ", "arkansas": "AR", "california": "CA", "colorado": "CO", "connecticut": "CT",
+    "delaware": "DE", "florida": "FL", "georgia": "GA", "idaho": "ID", "illinois": "IL", "indiana": "IN",
+    "iowa": "IA", "kansas": "KS", "kentucky": "KY", "louisiana": "LA", "maine": "ME", "maryland": "MD",
+    "massachusetts": "MA", "michigan": "MI", "minnesota": "MN", "mississippi": "MS", "missouri": "MO",
+    "montana": "MT", "nebraska": "NE", "nevada": "NV", "new hampshire": "NH", "new jersey": "NJ",
+    "new mexico": "NM", "new york": "NY", "north carolina": "NC", "north dakota": "ND", "ohio": "OH",
+    "oklahoma": "OK", "oregon": "OR", "pennsylvania": "PA", "rhode island": "RI", "south carolina": "SC",
+    "south dakota": "SD", "tennessee": "TN", "texas": "TX", "utah": "UT", "vermont": "VT", "virginia": "VA",
+    "washington": "WA", "west virginia": "WV", "wisconsin": "WI", "wyoming": "WY", "alaska": "AK", "hawaii": "HI",
+    "district of columbia": "DC", "alberta": "AB", "british columbia": "BC", "manitoba": "MB",
+    "new brunswick": "NB", "newfoundland and labrador": "NL", "nova scotia": "NS", "ontario": "ON",
+    "prince edward island": "PE", "quebec": "QC", "saskatchewan": "SK",
+}
+CANADA_POSTAL = r"[A-Z]\d[A-Z] ?\d[A-Z]\d"
+STATE_PATTERNS = [
+    # "Amarillo, TX 79101" or "AMARILLO TX 79101-1234": a two-letter code before a ZIP code
+    re.compile(r"\b([A-Z]{2})\.?\s+(\d{5})(?:-\d{4})?\b"),
+    # "Calgary, AB T2E 7H7": a province before a Canadian postal code
+    re.compile(r"\b([A-Z]{2})\.?\s+" + CANADA_POSTAL + r"\b"),
+    # "State: TX"
+    re.compile(r"(?i)\b(?:state|st|prov(?:ince)?)\s*[:#]\s*([A-Z]{2})\b"),
+    # "Columbus OH" or "Columbus, OH" alone on a line (a town, then the state)
+    re.compile(r"(?m)^[ \t]*[A-Za-z][A-Za-z .'-]{1,30}?,?[ \t]+([A-Z]{2})[ \t]*$"),
+]
+NOT_TOWN = re.compile(r"(?i)\b(total|tax|sale|change|cash|approved|thank|due|paid|card|visa|debit|credit|balance)\b")
+NOT_ADDRESS = {"store", "pump", "id", "unit", "trans", "transaction", "invoice", "no", "number", "terminal",
+               "site", "loc", "location", "auth", "ref", "card", "acct", "account", "truck", "tractor", "trailer"}
+GALLONS = [
+    re.compile(r"(?i)(\d{1,4}\.\d{1,3})\s*(?:gal(?:lons?)?|gl)\b"),
+    re.compile(r"(?i)\b(?:gallons?|gal|volume|qty|quantity)\s*[:#]?\s*(\d{1,4}\.\d{1,3})\b"),
+]
+LITRES = re.compile(r"(?i)(\d{1,4}\.\d{1,3})\s*(?:l|ltr|litres?|liters?)\b")
+LITRES_PER_GALLON = 3.785411784
 
 LOG_NAME = "sorted-receipts.json"
 SEEN = config.DATA_DIR / "receipts-seen.json"
@@ -120,6 +158,44 @@ def find_type(text: str) -> tuple[str | None, list[tuple[int, int]]]:
     if len(ranked) > 1 and ranked[0][1] == ranked[1][1]:
         return None, []
     return ranked[0][0], spans[ranked[0][0]]
+
+
+def find_state(text: str) -> tuple[str, tuple[int, int]] | None:
+    """The state or province the receipt was paid in, from its address (the first one found)."""
+    for pat in STATE_PATTERNS:
+        for m in pat.finditer(text):
+            code = m.group(1).upper()
+            before = text[text.rfind("\n", 0, m.start()) + 1:m.start()].rstrip().lower()
+            last_word = re.split(r"[^a-z#.]+", before)[-1] if before else ""
+            if last_word.rstrip(".") in NOT_ADDRESS or before.endswith("#"):
+                continue  # "Store ID 12345", "Pump # OR 4", not an address
+            if pat is STATE_PATTERNS[-1] and NOT_TOWN.search(m.group(0)):
+                continue  # "TOTAL OK" is not a town
+            if code in ifta.ALL:
+                return code, (m.start(1), m.end(1))
+    low = text.lower()
+    best = None
+    for name, code in STATE_NAMES.items():
+        m = re.search(r"(?<![a-z])" + name + r"(?![a-z])", low)
+        if m and (best is None or m.start() < best[1][0]):
+            best = (code, (m.start(), m.end()))
+    return best
+
+
+def find_gallons(text: str) -> tuple[str, tuple[int, int]] | None:
+    """Gallons bought (litres are turned into gallons)."""
+    for pat in GALLONS:
+        m = pat.search(text)
+        if m:
+            value = float(m.group(1))
+            if 0.1 <= value <= 2000:
+                return f"{value:.3f}", (m.start(1), m.end(1))
+    m = LITRES.search(text)
+    if m:
+        value = float(m.group(1)) / LITRES_PER_GALLON
+        if 0.1 <= value <= 2000:
+            return f"{value:.3f}", (m.start(1), m.end(1))
+    return None
 
 
 def classify(text: str, today: datetime.date | None = None) -> dict:
@@ -222,11 +298,22 @@ def auto_sort(asker=None, client=None, today: datetime.date | None = None) -> di
             extract.save_queue(year, items)
             result["unsure" if found["total"] else "not_receipts"] += 1
             continue
+        state = find_state(text) if found["type"] in STATE_TYPES else None
+        if state:
+            found["marks"].append(state[1])
+        gallons = find_gallons(text) if found["type"] == FUEL_TYPE else None
+        if gallons:
+            found["marks"].append(gallons[1])
         before = client.get_document(doc["id"])
-        client.sort_document(doc["id"], found["type"], found["date"] or None, year)
+        client.sort_document(doc["id"], found["type"], found["date"] or None, year,
+                             **({"state": state[0]} if state else {}))
+        if found["type"] == FUEL_TYPE:
+            # Gallons are a number for the IFTA report, so they wait on the IFTA page for the owner.
+            ifta.suggest_fuel(year, doc["id"], doc["title"], found["date"], state[0] if state else "",
+                              gallons[0] if gallons else "", found["total"])
         entries = load_log(year)
         entries.append({"doc_id": doc["id"], "title": doc["title"], "type": found["type"], "date": found["date"],
-                        "total": found["total"], "how": found["how"], "snippet": snippet(text, found["marks"]),
+                        "total": found["total"], "state": state[0] if state else "", "how": found["how"], "snippet": snippet(text, found["marks"]),
                         "before": before, "when": datetime.datetime.now().isoformat(timespec="seconds")})
         save_log(year, entries)
         items = extract.load_queue(year)
@@ -255,6 +342,7 @@ def undo(year: int, doc_id: int, client=None) -> str:
         if it.get("id") == f"ai{doc_id}" and it.get("status") == "pending":
             it["status"] = "skipped"  # not asked again; sort it by hand in Paperless
     extract.save_queue(year, items)
+    ifta.skip_fuel_suggestion(year, doc_id)
     return f"Undone. {entry['title']} is unsorted again; set its type by hand in Paperless."
 
 

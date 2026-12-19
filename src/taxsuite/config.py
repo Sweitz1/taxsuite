@@ -67,6 +67,10 @@ DEFAULTS = {
     "ollama_model": "llama3.2:1b",       # fast model for sorting receipts
     "assistant_model": "lfm3:1.7b",      # reasoning model (thinking + tools) for Hermes
     "backup_dir": str(HOME / "TaxSuite-Backups"),
+    "restic_repo": "",                   # encrypted backups on a USB drive (taxsuite restic-setup)
+    "ntfy_on": False,                    # phone alerts with the free ntfy app
+    "ntfy_server": "https://ntfy.sh",
+    "ntfy_topic": "",
     "panel_port": 8800,
     "people": [],  # family members whose documents are kept here, e.g. ["Albert", "Mary"]
 }
@@ -100,6 +104,12 @@ def vault_path(settings: dict | None = None) -> Path:
     return Path((settings or load_settings())["vault"]).expanduser()
 
 
+# Memory caps for the containers on an 8 GB Pi (about 5.5 GB at most with everything on,
+# leaving room for the desktop, the panel and the local AI, which has its own cap).
+MEMORY_LIMITS = {"TS_MEM_PAPERLESS": "2560m", "TS_MEM_BROKER": "256m",
+                 "TS_MEM_DOCASSEMBLE": "2g", "TS_MEM_DOCUSEAL": "768m"}
+
+
 def write_stack_env(settings: dict) -> None:
     """Values docker compose fills into the shipped compose file."""
     user = pwd.getpwuid(os.getuid())
@@ -112,6 +122,7 @@ def write_stack_env(settings: dict) -> None:
         "TS_TZ": settings["timezone"],
         "TS_BIND": settings["bind"],
     }
+    lines.update(MEMORY_LIMITS)
     profiles = [p for p in ("docassemble", "docuseal") if settings.get(p)]
     lines["COMPOSE_PROFILES"] = ",".join(profiles)
     _private_write(STACK_ENV, "".join(f"{k}={v}\n" for k, v in lines.items()))
@@ -208,6 +219,10 @@ def write_logins_file(panel_password: str | None) -> None:
         f"DOCASSEMBLE_USER={docassemble.get('DA_ADMIN_EMAIL', '')}\n"
         f"DOCASSEMBLE_PASSWORD={docassemble.get('DA_ADMIN_PASSWORD', '')}\n"
     )
+    restic_file = CONFIG_DIR / "restic-password"
+    if restic_file.exists():
+        text += ("# USB backup (restic). Write this one down too: the USB backup cannot be opened without it.\n"
+                 f"USB_BACKUP_PASSWORD={restic_file.read_text().strip()}\n")
     _private_write(LOGINS_FILE, text)
 
 

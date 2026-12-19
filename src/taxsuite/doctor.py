@@ -61,6 +61,41 @@ def _listening(port: int) -> bool:
         return False
 
 
+def _meminfo(key: str) -> int:
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith(key + ":"):
+                return int(line.split()[1])
+    except OSError:
+        pass
+    return 0
+
+
+CGROUP_CONTROLLERS = Path("/sys/fs/cgroup/cgroup.controllers")
+OLLAMA_DROPIN = Path("/etc/systemd/system/ollama.service.d/taxsuite.conf")
+
+
+def memory_checks() -> list[tuple[str, str, str]]:
+    """Swap, container memory caps (needs the memory cgroup) and the local AI's cap."""
+    rows = []
+    swap = round(_meminfo("SwapTotal") / 1e6, 1)
+    rows.append((OK if swap >= 0.5 else WARN, "Swap", f"{swap} GB" if swap >= 0.5 else
+                 f"{swap} GB (little or none). Raspberry Pi OS sets swap up by itself; if this stays, ask for help"))
+    try:
+        controllers = CGROUP_CONTROLLERS.read_text().split()
+    except OSError:
+        controllers = []
+    rows.append((OK if "memory" in controllers else FAIL, "Memory caps (containers)",
+                 "on" if "memory" in controllers else "off in the Pi's boot settings. Run  taxsuite memory-fix  then restart"))
+    if shutil.which("ollama"):
+        try:
+            capped = "MemoryMax" in OLLAMA_DROPIN.read_text()
+        except OSError:
+            capped = False
+        rows.append((OK if capped else WARN, "Memory cap (local AI)", "on" if capped else "off. Run  taxsuite memory-fix"))
+    return rows
+
+
 def checks() -> list[tuple[str, str, str]]:
     """(state, part, detail) rows."""
     rows: list[tuple[str, str, str]] = []
@@ -74,6 +109,8 @@ def checks() -> list[tuple[str, str, str]]:
     add(OK if mem >= 7 else WARN, "Memory", f"{mem} GB" + ("" if mem >= 7 else " (8 GB recommended)"))
     free = stack.disk_free_gb(str(Path.home()))
     add(OK if free > 8 else WARN if free > 3 else FAIL, "Free disk", f"{free} GB")
+    for state, part, detail in memory_checks():
+        add(state, part, detail)
 
     for cmd, why in (("docker", "containers"), ("tesseract", "OCR"), ("soffice", "summary PDF"),
                      ("gpg", "USB backups"), ("openssl", "HTTPS"), ("ufw", "firewall")):
@@ -157,6 +194,21 @@ def checks() -> list[tuple[str, str, str]]:
     else:
         add(OK if st.get("ok") else FAIL, "Nightly backup", f"last {st['when'][:16]}"
             + ("" if st.get("ok") else ", failed"))
+    from . import notify, restic
+    if not restic.installed():
+        add(INFO, "USB backup (restic)", "not installed (optional). Run  sudo apt install restic")
+    elif not restic.configured(s):
+        add(INFO, "USB backup (restic)", "not set up (optional). Run  taxsuite restic-setup")
+    else:
+        rs = restic.last_status()
+        here = restic.drive_present(restic.repo(s))
+        if rs is None:
+            add(WARN if not here else INFO, "USB backup (restic)", "set up, none made yet"
+                + ("" if here else ", drive not plugged in"))
+        else:
+            add(OK if rs.get("ok") and here else WARN, "USB backup (restic)", f"last {rs['when'][:16]}"
+                + ("" if rs.get("ok") else ", failed") + ("" if here else ", drive not plugged in"))
+    add(OK if notify.enabled(s) else INFO, "Phone alerts", "on" if notify.enabled(s) else "off (optional, Settings)")
     return rows
 
 
