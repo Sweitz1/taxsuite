@@ -22,6 +22,7 @@ COMPOSE_FILE = SHARE / "compose" / "docker-compose.yml"
 HOME = Path.home()
 CONFIG_DIR = Path(os.environ.get("TAXSUITE_CONFIG", HOME / ".config" / "taxsuite"))
 DATA_DIR = Path(os.environ.get("TAXSUITE_DATA", HOME / ".local" / "share" / "taxsuite"))
+DEMO = os.environ.get("TAXSUITE_DEMO") == "1"  # taxsuite demo: made-up data, no containers
 
 SETTINGS_FILE = CONFIG_DIR / "settings.json"
 STACK_ENV = CONFIG_DIR / "stack.env"

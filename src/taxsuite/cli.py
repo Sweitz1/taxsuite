@@ -244,6 +244,16 @@ def cmd_docassemble_install(args) -> int:
     return 0
 
 
+def cmd_doctor(args) -> int:
+    from . import doctor
+    text, fails = doctor.report()
+    say(text)
+    path = doctor.save(text)
+    say("")
+    say(f"Saved to {path}. Open that file, copy everything and paste it in the chat.")
+    return 1 if fails else 0
+
+
 def cmd_firewall(args) -> int:
     """Let other devices on the home network reach the panel, and nobody else."""
     if not shutil.which("ufw"):
@@ -274,6 +284,13 @@ def main(argv=None) -> int:
     sub.add_parser("docassemble-install", help="put the checklist interview into Docassemble").set_defaults(
         func=cmd_docassemble_install)
     sub.add_parser("firewall", help="allow the panel on the home network").set_defaults(func=cmd_firewall)
+    p = sub.add_parser("doctor", help="check every part and print a report that is safe to share")
+    p.set_defaults(func=cmd_doctor)
+    p = sub.add_parser("demo", help="open a separate panel with made-up sample papers (port 8801)")
+    p.add_argument("--lan", action="store_true", help="let phones and other computers at home open it")
+    p.add_argument("--reset", action="store_true", help="start over with fresh sample data")
+    p.set_defaults(func=lambda a: __import__("taxsuite.demo", fromlist=["run"]).run(
+        (["--lan"] if a.lan else []) + (["--reset"] if a.reset else [])))
 
     p = sub.add_parser("new-year", help="create the folders for a tax year")
     p.add_argument("year", type=int)

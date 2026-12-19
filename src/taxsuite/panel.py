@@ -33,6 +33,9 @@ NAV2 = [("/mileage", "Travel"), ("/ifta", "IFTA / IRP"), ("/trucks", "Form 2290"
         ("/farm", "Farm"), ("/renewals", "Renewals"), ("/keep", "Keep or shred"), ("/ready", "Ready to file"),
         ("/signing", "Signing"), ("/backups", "Backups"), ("/settings", "Settings")]
 
+DEMO_BANNER = ('<div class="flash"><b>Demo.</b> Every name, company and amount here is made up. '
+               'Your real Tax Suite is not touched.</div>')
+
 CSS = """
 :root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--mute:#5b6476;--line:#dfe3ea;--accent:#1f5fbf;
 --ok:#1d7a46;--warn:#a26200;--bad:#b3261e}
@@ -41,7 +44,8 @@ CSS = """
 *{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
 header{background:var(--card);border-bottom:1px solid var(--line);padding:.6rem 1rem;display:flex;
 flex-wrap:wrap;gap:.4rem 1rem;align-items:center}header b{margin-right:auto}
-nav a{color:var(--mute);text-decoration:none;padding:.3rem .5rem;border-radius:6px}
+nav a{color:var(--mute);text-decoration:none;padding:.3rem .5rem;border-radius:6px;white-space:nowrap;display:inline-block}
+input[type=file]{max-width:100%}label.btn{max-width:100%}
 nav a.on{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
 main{max-width:980px;margin:1rem auto;padding:0 1rem}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem 1.2rem;margin-bottom:1rem}
@@ -142,7 +146,7 @@ class Handler(BaseHTTPRequestHandler):
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} · Tax Suite</title>
 <style>{CSS}</style></head><body><header><b>Tax Suite</b><nav>{nav}</nav>{picker}
 <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{sess['csrf']}">
-<button class="plain">Sign out</button></form><nav style="width:100%;font-size:.92rem">{nav2}</nav></header><main>{flash_html}<h1>{esc(title)} · {year}</h1>{body}
+<button class="plain">Sign out</button></form><nav style="width:100%;font-size:.92rem">{nav2}</nav></header><main>{DEMO_BANNER if config.DEMO else ""}{flash_html}<h1>{esc(title)} · {year}</h1>{body}
 <p class="mute">Tax Suite {__version__}. The AI only sorts and reads documents; every number waits for your approval.</p>
 </main></body></html>""")
 
@@ -275,7 +279,9 @@ on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></
 
         def svc(name, label, port):
             r = by_service.get(name)
-            if not r:
+            if config.DEMO:
+                state = '<span class="mute">not used in the demo</span>'
+            elif not r:
                 state = '<span class="bad">not created</span>' if name not in ("docassemble", "docuseal") or settings[name] \
                     else '<span class="mute">turned off in Settings</span>'
             else:
@@ -897,7 +903,7 @@ income is from farming, there is a single January payment instead. Check state d
 
     def capture_page(self, sess):
         body = f"""<div class="card" style="text-align:center"><form method="post" action="/capture?year={self.year()}"
-enctype="multipart/form-data">{self.csrf(sess)}<p><label class="btn" style="font-size:1.3rem;padding:1rem 1.5rem">
+enctype="multipart/form-data">{self.csrf(sess)}<p><label class="btn" style="font-size:1.3rem;padding:1rem 1.5rem;display:block">
 Take a photo of a receipt<input type="file" name="files" accept="image/*,.pdf" capture="environment" multiple
 style="display:block;margin:1rem auto"></label></p><p><button style="font-size:1.2rem">Send to Paperless</button></p></form>
 <p class="mute">Works on your phone on the home Wi-Fi. Open this page at http://&lt;the Pi's name&gt;:8800/capture and
@@ -928,7 +934,7 @@ Panel password. They can only upload; they can't see anything. It works only on 
 <style>{CSS}</style></head><body><main><h1>Send papers</h1>{note_html}<div class="card">
 <form method="post" action="/drop/{esc(token)}" enctype="multipart/form-data">
 <p><label>Your name<br><input name="who" maxlength="40"></label></p>
-<p><label class="btn" style="font-size:1.2rem;padding:.8rem 1.2rem">Choose photos or PDFs
+<p><label class="btn" style="font-size:1.2rem;padding:.8rem 1.2rem;display:block">Choose photos or PDFs
 <input type="file" name="files" accept="image/*,.pdf" multiple style="display:block;margin:1rem auto"></label></p>
 <p><button style="font-size:1.2rem">Send</button></p></form>
 <p class="mute">Photos and PDFs only. They go to the family's document inbox on this computer.</p></div></main></body></html>"""
@@ -1194,6 +1200,8 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
 
     def act_admin(self, form, sess):
         action = form.get("do", "")
+        if config.DEMO:
+            return self.redirect(f"/settings?year={self.year()}", "The Pi buttons are turned off in the demo.")
         if action not in ("restart-ollama", "restart-docker", "reboot", "poweroff"):
             return self.redirect(f"/settings?year={self.year()}", "Unknown action.")
         if action in ("reboot", "poweroff") and form.get("sure") != "on":
@@ -1373,7 +1381,7 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
             s["ollama_model"] = model
         if form.get("assistant_model") in hermes.MODELS:
             s["assistant_model"] = form["assistant_model"]
-            if hermes.installed():
+            if hermes.installed() and not config.DEMO:
                 hermes.write_config(s)  # keeps Hermes Desktop on the chosen model
         dest = form.get("backup_dir", "").strip()
         if dest.startswith(("/", "~")):

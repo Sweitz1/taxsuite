@@ -17,3 +17,6 @@ LOGINS.txt
 *.csv
 *.gnucash
 *.kdbx
+
+# Screenshots from taxsuite demo (made-up data only)
+!docs/screenshots/*.png

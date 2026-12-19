@@ -16,6 +16,8 @@ from . import config, stack, vault
 
 def paperless_export() -> bool:
     """Ask Paperless to export every document and its data into its export folder."""
+    if config.DEMO:
+        return False  # never the real Paperless from the demo
     proc = stack.run("exec", "-T", "paperless", "document_exporter", "../export", capture=True, timeout=3600)
     return proc.returncode == 0
 

@@ -33,6 +33,8 @@ def ensure_data_dirs(settings: dict) -> None:
 
 
 def up() -> int:
+    if config.DEMO:
+        return 1  # the demo never starts or stops real containers
     settings = config.load_settings()
     config.write_stack_env(settings)
     ensure_data_dirs(settings)
@@ -40,10 +42,14 @@ def up() -> int:
 
 
 def down() -> int:
+    if config.DEMO:
+        return 1
     return run("stop").returncode
 
 
 def pull() -> int:
+    if config.DEMO:
+        return 1
     return run("pull").returncode
 
 
@@ -87,6 +93,8 @@ def disk_free_gb(path: str) -> float:
 
 def pull_model(name: str, settings: dict | None = None) -> str:
     """Download a model through Ollama's own API (no password needed). Can take many minutes."""
+    if config.DEMO:
+        return "Not in the demo."
     settings = settings or config.load_settings()
     req = urllib.request.Request(settings["ollama_url"] + "/api/pull",
                                  data=json.dumps({"model": name, "stream": False}).encode(),

@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import time
 import urllib.error
 import urllib.parse
@@ -9,7 +10,7 @@ import urllib.request
 
 from . import config, vault
 
-BASE = "http://127.0.0.1:8000"
+BASE = os.environ.get("TAXSUITE_PAPERLESS_URL", "http://127.0.0.1:8000")
 
 
 class PaperlessError(RuntimeError):

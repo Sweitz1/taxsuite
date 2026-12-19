@@ -4,10 +4,60 @@ A personal tax document suite for a Raspberry Pi 5 (8 GB) running Debian 13 (tri
 One web Control Panel on port 8800, Paperless for documents, optional Docassemble (off by default),
 and your files organized as `~/TaxVault/<YEAR>/<category>/`.
 
-For the owner's own taxes only. It does not calculate tax or file returns.
-The AI only sorts and reads documents; every number waits for your approval.
+For a household's own paperwork: personal taxes, a family hobby farm and family truck driving.
+It does not calculate tax or file returns. The AI only sorts and reads documents; every number
+waits for your approval. **Early version: not yet tested on a real Pi.**
 
 This repository holds code only. Never add tax documents, logins or backups to it.
+
+## How it works
+
+```
+ phone / scanner / PDF ──► ~/TaxVault/00-Inbox ──► Paperless reads the text (OCR) and files it
+                                                     into ~/TaxVault/<YEAR>/<category>/
+                                                              │
+               rule-based reader pulls W-2 / 1099 / 1098 boxes ┘
+                                     │
+                           Review queue: you check each amount against the paper and approve
+                                     │
+          Income, Deductions, IFTA, Farm, Form 2290 pages ──► Summary packet (PDF)
+                                                              ──► Ready to file folder
+                                                              ──► your filing software or preparer
+```
+
+Everything runs on the Pi. Nothing is sent to the internet, and the Pi is never opened to it.
+
+| Home: reminders and health | Review queue: nothing counts until you approve it |
+|---|---|
+| ![Home](docs/screenshots/home.png) | ![Review queue](docs/screenshots/review.png) |
+| **Income: totals and last year side by side** | **IFTA / IRP: miles and fuel by state** |
+| ![Income](docs/screenshots/income.png) | ![IFTA](docs/screenshots/ifta.png) |
+| **Ready to file: one folder, official links, due dates** | **Phone: snap a receipt on the home Wi-Fi** |
+| ![Ready to file](docs/screenshots/ready.png) | ![Phone capture](docs/screenshots/phone-capture.png) |
+
+Screenshots are from `taxsuite demo`; every name and amount in them is made up.
+
+## Try it with made-up papers
+
+```
+taxsuite demo
+```
+
+Opens a separate Control Panel at <http://127.0.0.1:8801> (password `demo`) filled with invented
+W-2s, receipts, farm and trucking records. It keeps everything in `~/.local/share/taxsuite-demo`
+and never touches your real documents, settings or containers. Add `--lan` to open it from a phone
+at home, `--reset` to start over. Press Ctrl+C to stop it.
+
+## Check that everything works
+
+```
+taxsuite doctor
+```
+
+Checks Docker, the containers, Paperless, the local AI, the services, the panel, the inbox and the
+nightly backup, and prints one report with OK, WARN or FAIL on each line. It saves the same report
+in `~/taxsuite-check.txt`. The report has no passwords, document names or amounts, so it is safe to
+paste when asking for help.
 
 ## What gets installed
 
@@ -46,7 +96,7 @@ It asks for your password (nothing shows while you type) and ends back at the pr
 with no red `E:` lines.
 
 **2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_1.2.0_all.deb` and `taxsuite_1.2.0_all.deb`.
+`taxsuite-stack_1.3.0_all.deb` and `taxsuite_1.3.0_all.deb`.
 
 **3. Go to the Downloads folder.**
 
@@ -58,7 +108,7 @@ cd ~/Downloads
 a few minutes.
 
 ```
-sudo apt install ./taxsuite-stack_1.2.0_all.deb ./taxsuite_1.2.0_all.deb
+sudo apt install ./taxsuite-stack_1.3.0_all.deb ./taxsuite_1.3.0_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -117,6 +167,8 @@ taxsuite firewall
 
 Then open `http://<the Pi's name or address>:8800` on the phone. Never set up port
 forwarding on the router.
+
+**Last step: check everything.** Run `taxsuite doctor` and look for FAIL lines.
 
 ## Filing documents
 
@@ -276,6 +328,8 @@ numbers. Bigger models answer better but are slower and need more memory.
 | Command | What it does |
 |---|---|
 | `taxsuite setup` | First-time setup. Safe to run again: it only adds what is missing. |
+| `taxsuite doctor` | Checks every part and saves a report that is safe to share |
+| `taxsuite demo` | A separate panel with made-up papers on port 8801 |
 | `taxsuite status` | Shows the containers, Ollama and free disk space |
 | `taxsuite start` / `taxsuite stop` | Starts or stops the containers |
 | `taxsuite logins` | Shows the generated logins |
