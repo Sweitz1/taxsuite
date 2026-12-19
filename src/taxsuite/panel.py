@@ -1151,6 +1151,32 @@ inbox; receipts then sort themselves.</p></div>"""
 <p class="mute">Printers and scanners with AirPrint or Mopria work without drivers. If yours is not listed, check it is
 on the same Wi-Fi, then press Look for scanners again. Printers appear by themselves after a minute.</p></div>"""
 
+    def printer_care_card(self, sess, s: dict) -> str:
+        if not devices.can_print():
+            return ""
+        printer = s.get("printer", "")
+        inks = devices.ink_levels(printer) if printer and not config.DEMO else []
+        if config.DEMO:
+            inks = [{"name": n, "level": v, "color": c} for n, v, c in
+                    (("Black", 70, "#000000"), ("Cyan", 45, "#00FFFF"), ("Magenta", 18, "#FF00FF"), ("Yellow", 60, "#FFFF00"))]
+        bars = "".join(
+            f'<tr><td>{esc(i["name"])}</td><td style="width:60%"><div style="border:1px solid #ccc;height:14px">'
+            f'<div style="width:{int(i["level"])}%;height:14px;background:{esc(i["color"])}"></div></div></td>'
+            f'<td class="{"bad" if i["level"] <= 15 else ""}">{int(i["level"])}%{" low" if i["level"] <= 15 else ""}</td></tr>'
+            for i in inks)
+        ink_html = (f"<table>{bars}</table>" if bars else
+                    "<p class='mute'>The printer has not reported its ink levels. Check them on its screen.</p>")
+        steps = "".join(f"<li><b>{esc(name)}</b><br>{esc(how)}</li>" for name, how in devices.MAINTENANCE)
+        test = (self.button(sess, "/print", "Print a test page", {"what": "test"}) if printer
+                else "<span class='mute'>Pick a printer above first.</span>")
+        return f"""<div class="card"><h2>Printer care</h2>{ink_html}
+<p>{test}</p>{self.job_note("print")}
+<p class="mute">The test page shows each ink, a gray scale, fine lines for alignment and small text, so you can see
+if anything is faint, streaky or crooked.</p>
+<p>The printer does its own upkeep from its screen:</p><ol>{steps}</ol>
+<p class="mute">These steps are for the Canon PIXMA TR8600 series. Other printers have the same jobs under
+Setup or Maintenance on their screen.</p></div>"""
+
     def act_scan(self, form, sess):
         s = config.load_settings()
         source = form.get("source", "ADF")
@@ -1192,6 +1218,9 @@ on the same Wi-Fi, then press Look for scanners again. Printers appear by themse
     def act_print(self, form, sess):
         year = self.year()
         printer = config.load_settings().get("printer", "")
+        if form.get("what") == "test":
+            run_job("print", lambda: devices.print_test_page(printer))
+            return self.redirect(f"/settings?year={year}", "Sending the test page.")
         if form.get("what") == "packet":
             match = [p for p in preparer.packets(year) if p.name == form.get("file")]
             if not match:
@@ -1478,6 +1507,7 @@ Docassemble interview. {"Docassemble is on." if s["docassemble"] else "Turn Doca
 {self.button(sess, "/da-install", "Put the interview into Docassemble") if s["docassemble"] else ""}{self.job_note("da")}</div>
 {self.family_link_card(sess)}
 {self.devices_card(sess, s)}
+{self.printer_care_card(sess, s)}
 {self.alerts_card(sess, s)}
 <div class="card"><h2>AI assistant (Hermes Desktop)</h2>{self.ai_status_html(s)}
 <p>To install everything in one step, run <code>taxsuite assistant-setup</code> in the Terminal, then open

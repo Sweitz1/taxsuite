@@ -332,6 +332,14 @@ under Look for scanners, pick the one that starts with "eSCL". Its feeder is cal
 "Automatic Document Feeder" there; it scans one side, so for two-sided forms scan the fronts,
 flip the stack and scan again. Not yet tried on real hardware.
 
+**Printer care** (Settings, below Printer and scanner, or `taxsuite printer-test`):
+- **Print a test page**: one page with each ink color, a gray scale, fine lines for alignment and
+  small text, so faint, streaky or crooked printing is easy to spot.
+- **Ink levels**: shown as bars when the printer reports them (AirPrint printers usually do).
+- **Nozzle check, cleaning and print head alignment** are run by the printer itself. The card lists the
+  touch-screen steps for the Canon TR8600 series (HOME > Setup > Maintenance). Linux has no standard way
+  to start them from the computer for this printer.
+
 ## Receipts sort themselves, and highlights
 
 - **Automatic sorting** (Receipts page, under More): every 15 minutes, new documents in Paperless
@@ -512,6 +520,7 @@ default because it needs about 2 GB of memory. The extra room is for your docume
 | `taxsuite memory-fix` | Turns on the memory caps that keep the Pi from freezing |
 | `taxsuite trip-maps` | Downloads the state map for importing GPS trips |
 | `taxsuite alert-test` | Sends a test phone alert |
+| `taxsuite printer-test` | Prints a test page (ink, gray scale, alignment lines) |
 | `taxsuite assistant-setup` | Installs Ollama, both models, Hermes and the Desktop icon |
 | `taxsuite hermes-setup` | Installs only Hermes and points it at the local AI |
 | `taxsuite docassemble-install` | Puts the checklist interview into Docassemble |

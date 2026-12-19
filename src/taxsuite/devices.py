@@ -165,3 +165,115 @@ def packet_pdf(zip_path: str) -> Path:
         target = out / Path(name).name
         target.write_bytes(z.read(name))
     return target
+
+
+# ---------- printer care: test page, ink levels, maintenance steps ----------
+
+TEST_PAGE = config.DATA_DIR / "printer-test-page.pdf"
+INK_NAMES = {"#00FFFF": "Cyan", "#FF00FF": "Magenta", "#FFFF00": "Yellow", "#000000": "Black"}
+
+# Inkjet upkeep is done by the printer itself. These are the touch-screen steps.
+# Canon PIXMA TR8600 series (TR8620, TR8620a, TR8622a), from Canon's manual, checked 2026-12-19.
+MAINTENANCE = [
+    ("Nozzle check (shows clogged ink)", "Load plain paper. On the printer: HOME > Setup > Maintenance > "
+     "Print nozzle check pattern. Gaps or missing lines mean a nozzle is clogged: do a cleaning."),
+    ("Cleaning (fixes faint or streaky print)", "HOME > Setup > Maintenance > Cleaning. Then print the nozzle "
+     "check again. If it is still bad after two cleanings, use Deep cleaning once and let the printer rest 24 hours."),
+    ("Print head alignment (fixes crooked lines and blurry text)", "Load two sheets of plain Letter paper. HOME > "
+     "Setup > Maintenance > Print Head Alignment - Auto > Yes. Replace any ink that is low first."),
+]
+
+
+def test_page_pdf(target: Path | None = None) -> Path:
+    """A one-page check: ink bars, a gray ramp, fine lines for alignment, and small text."""
+    from PIL import Image, ImageDraw, ImageFont
+    import datetime
+    import img2pdf
+    target = target or TEST_PAGE
+    w, h = 2550, 3300  # Letter at 300 dpi
+    img = Image.new("RGB", (w, h), "white")
+    d = ImageDraw.Draw(img)
+    try:
+        big = ImageFont.truetype("DejaVuSans-Bold.ttf", 90)
+        mid = ImageFont.truetype("DejaVuSans.ttf", 48)
+        small = ImageFont.truetype("DejaVuSans.ttf", 28)
+    except OSError:
+        big = mid = small = ImageFont.load_default()
+    y = 150
+    d.text((150, y), "Tax Suite printer test page", fill="black", font=big)
+    y += 140
+    d.text((150, y), datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), fill="black", font=mid)
+    y += 120
+    d.text((150, y), "1. Ink: each bar should be solid, with no white streaks.", fill="black", font=mid)
+    y += 80
+    for i, (color, name) in enumerate([("#00FFFF", "Cyan"), ("#FF00FF", "Magenta"), ("#FFFF00", "Yellow"),
+                                       ("#000000", "Black"), ("#FF0000", "Red"), ("#00A000", "Green"), ("#0000FF", "Blue")]):
+        x = 150 + i * 320
+        d.rectangle([x, y, x + 280, y + 420], fill=color)
+        d.text((x, y + 440), name, fill="black", font=small)
+    y += 560
+    d.text((150, y), "2. Gray: steps should go smoothly from white to black.", fill="black", font=mid)
+    y += 80
+    for i in range(16):
+        shade = 255 - i * 17
+        d.rectangle([150 + i * 140, y, 150 + i * 140 + 140, y + 200], fill=(shade, shade, shade))
+    d.rectangle([150, y, 150 + 16 * 140, y + 200], outline="black", width=3)
+    y += 300
+    d.text((150, y), "3. Alignment: lines should be straight and sharp, not doubled.", fill="black", font=mid)
+    y += 80
+    for i in range(0, 2250, 30):
+        d.line([150 + i, y, 150 + i, y + 250], fill="black", width=3)
+    for j in range(0, 250, 25):
+        d.line([150, y + 300 + j, 2400, y + 300 + j], fill="black", width=2)
+    d.line([150, y + 600, 2400, y + 900], fill="black", width=4)
+    d.line([150, y + 900, 2400, y + 600], fill="black", width=4)
+    y += 1000
+    d.text((150, y), "4. Small text: The quick brown fox jumps over the lazy dog 0123456789 $1,234.56",
+           fill="black", font=small)
+    y += 60
+    d.text((150, y), "If something looks wrong, see Settings > Printer care in the Tax Suite.", fill="black", font=small)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    png = target.with_suffix(".png")
+    img.save(png, dpi=(300, 300))
+    target.write_bytes(img2pdf.convert(str(png), layout_fun=img2pdf.get_layout_fun((img2pdf.in_to_pt(8.5), img2pdf.in_to_pt(11)))))
+    png.unlink()
+    return target
+
+
+def print_test_page(printer: str, runner=subprocess.run) -> str:
+    try:
+        pdf = test_page_pdf()
+    except ImportError:
+        return "The test page needs python3-pil and python3-img2pdf. Run  sudo apt install python3-pil python3-img2pdf"
+    msg = print_file(str(pdf), printer, two_sided=False, runner=runner)
+    return msg.replace(pdf.name, "the test page")
+
+
+def ink_levels(printer: str, runner=subprocess.run) -> list[dict]:
+    """Ink levels as the printer reports them to CUPS (not every printer does)."""
+    if not printer or not can_print():
+        return []
+    try:
+        out = runner(["lpoptions", "-p", printer], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    import shlex
+    try:
+        opts = dict(p.split("=", 1) for p in shlex.split(out) if "=" in p)
+    except ValueError:
+        return []
+    names = opts.get("marker-names", "").split(",")
+    levels = opts.get("marker-levels", "").split(",")
+    colors = opts.get("marker-colors", "").split(",")
+    rows = []
+    for i, level in enumerate(levels):
+        try:
+            value = int(level)
+        except ValueError:
+            continue
+        if value < 0:
+            continue  # -1 means unknown
+        color = colors[i].upper() if i < len(colors) else ""
+        name = names[i].strip().replace("\\", "") if i < len(names) and names[i].strip() else INK_NAMES.get(color, f"Ink {i + 1}")
+        rows.append({"name": name, "level": min(value, 100), "color": color if color.startswith("#") else "#888888"})
+    return rows

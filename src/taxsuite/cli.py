@@ -512,6 +512,9 @@ def main(argv=None) -> int:
     p.set_defaults(func=cmd_restic_restore)
     sub.add_parser("trip-maps", help="download the state map used to import GPS trips").set_defaults(
         func=cmd_trip_maps)
+    sub.add_parser("printer-test", help="print a test page (ink, gray scale, alignment lines)").set_defaults(
+        func=lambda a: say(__import__("taxsuite.devices", fromlist=["x"]).print_test_page(
+            config.load_settings().get("printer", ""))) or 0)
     sub.add_parser("alert-test", help="send a test phone alert").set_defaults(func=cmd_alert_test)
     p = sub.add_parser("demo", help="open a separate panel with made-up sample papers (port 8801)")
     p.add_argument("--lan", action="store_true", help="let phones and other computers at home open it")

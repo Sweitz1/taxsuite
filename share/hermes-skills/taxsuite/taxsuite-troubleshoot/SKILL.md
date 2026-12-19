@@ -51,6 +51,8 @@ passwords or tax data, so it is safe to copy into a chat.
 - The Pi freezes or is very slow while documents are read: run `taxsuite doctor` and check the memory lines.
 - Get files back from the USB backup: `taxsuite restic-list`, then `taxsuite restic-restore ID`. Files go into
   a new folder in `~/TaxSuite-Restore`; nothing current is overwritten.
+- Faint, streaky or crooked printing: Settings > Printer care > Print a test page, then on the printer's
+  screen HOME > Setup > Maintenance: Print nozzle check pattern, Cleaning, or Print Head Alignment - Auto.
 - Phone alerts: Settings > Phone alerts, then subscribe to the topic in the free ntfy app.
 - Forgot the panel password: `taxsuite reset-panel-password` (shows a new one).
 - Where are the logins for Paperless: `taxsuite logins`. Save them in KeePassXC; never paste them in chat.

@@ -331,3 +331,30 @@ class EditionTests(unittest.TestCase):
         s = cli.choose_edition(type("A", (), {"edition": "full"})(), dict(config.DEFAULTS))
         self.assertEqual(s["edition"], "full")
         self.assertEqual(cli.tuning_action(s), "ollama-tuning-full")
+
+
+class PrinterCareTests(unittest.TestCase):
+    def test_ink_levels_from_cups(self):
+        from taxsuite import devices
+        out = ("copies=1 marker-colors=#000000,#00FFFF,#FF00FF,#FFFF00 marker-levels=70,-1,12,55 "
+               "marker-names=Black,Cyan,Magenta,Yellow printer-make-and-model='Canon TR8600 series'\n")
+        saved = devices.can_print
+        devices.can_print = lambda: True
+        try:
+            inks = devices.ink_levels("Canon", runner=lambda *a, **k: subprocess.CompletedProcess(a, 0, out, ""))
+        finally:
+            devices.can_print = saved
+        self.assertEqual([(i["name"], i["level"]) for i in inks], [("Black", 70), ("Magenta", 12), ("Yellow", 55)])
+
+    def test_test_page_is_one_letter_page(self):
+        try:
+            import img2pdf  # noqa: F401
+            import PIL  # noqa: F401
+            from pypdf import PdfReader
+        except ImportError:
+            self.skipTest("img2pdf/Pillow/pypdf not installed")
+        from taxsuite import devices
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = devices.test_page_pdf(Path(tmp) / "t.pdf")
+            page = PdfReader(str(pdf)).pages[0]
+            self.assertEqual((round(float(page.mediabox.width)), round(float(page.mediabox.height))), (612, 792))
