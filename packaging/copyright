@@ -1,2 +1,24 @@
-Tax Suite. Personal use. Paperless-ngx (GPL-3.0), Docassemble (MIT), Valkey (BSD-3-Clause)
-and Ollama (MIT) are downloaded separately as containers or by their own installers.
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: taxsuite
+Source: https://github.com/Sweitz1/taxsuite
+
+Files: *
+Copyright: 2026 Sweitz1 and the Tax Suite contributors
+License: GPL-3.0-or-later
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+ .
+ On Debian systems, the complete text of the GNU General Public
+ License version 3 can be found in "/usr/share/common-licenses/GPL-3".
+Comment:
+ Not part of these packages, downloaded separately as containers or by their own
+ installers: Paperless-ngx (GPL-3.0), Valkey (BSD-3-Clause), Docassemble (MIT),
+ DocuSeal (AGPL-3.0), Ollama (MIT), Hermes Agent (its own license), AI models
+ (their own licenses). The U.S. state map is public domain (U.S. Census Bureau).

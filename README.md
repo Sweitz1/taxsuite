@@ -537,3 +537,13 @@ python3 -m unittest discover -s tests       # runs the tests
 ## Not done yet
 
 Testing on a real Pi with real documents.
+
+## License
+
+Copyright (C) 2026 Sweitz1 and the Tax Suite contributors.
+
+The Tax Suite is free software under the **GNU General Public License, version 3 or later**
+(GPL-3.0-or-later): you may use, share and change it, and changed versions you share must stay under
+the same license. It comes with **no warranty**. It keeps records; it does not give tax advice. See
+[LICENSE](LICENSE). Paperless-ngx, Docassemble, DocuSeal, Ollama, Hermes and the AI models are separate
+programs with their own licenses, downloaded by the install.
