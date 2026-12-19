@@ -9,7 +9,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from . import __version__, backup, config, docassemble, extract, hermes, paperless, stack, summary, vault
+from . import __version__, backup, config, docassemble, ifta, extract, hermes, paperless, stack, summary, vault
 
 
 def say(text: str = "") -> None:
@@ -210,6 +210,11 @@ def main(argv=None) -> int:
     p = sub.add_parser("summary", help="make the year's summary packet (HTML and PDF)")
     p.add_argument("year", type=int)
     p.set_defaults(func=lambda a: say(str(summary.make_packet(a.year))) or 0)
+
+    p = sub.add_parser("ifta-report", help="save the year's IFTA quarters and IRP miles as CSV files")
+    p.add_argument("year", type=int)
+    p.add_argument("--truck", default="")
+    p.set_defaults(func=lambda a: say("\n".join(ifta.save_reports(a.year, a.truck)) or "Nothing to save yet.") or 0)
 
     p = sub.add_parser("backup", help="make a backup file")
     p.add_argument("dest", nargs="?", help="folder to write it to (default ~/TaxSuite-Backups)")

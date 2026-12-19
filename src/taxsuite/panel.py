@@ -18,7 +18,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, ai, backup, config, docassemble, extract, hermes, insights, interview, perdiem, ledger, paperless, stack, summary, vault
+from . import __version__, ai, backup, config, docassemble, extract, hermes, insights, ifta, interview, perdiem, ledger, paperless, stack, summary, vault
 
 SESSION_HOURS = 12
 MAX_UPLOAD = 60 * 1024 * 1024
@@ -28,7 +28,7 @@ JOBS: dict[str, dict] = {}
 LOCK = threading.Lock()
 
 NAV = [("/", "Home"), ("/documents", "Documents"), ("/checklist", "Checklist"),
-       ("/review", "Review queue"), ("/income", "Income"), ("/deductions", "Deductions"), ("/ledger", "Ledger"), ("/mileage", "Travel"), ("/summary", "Summary"), ("/backups", "Backups"), ("/settings", "Settings")]
+       ("/review", "Review queue"), ("/income", "Income"), ("/deductions", "Deductions"), ("/ledger", "Ledger"), ("/mileage", "Travel"), ("/ifta", "IFTA / IRP"), ("/summary", "Summary"), ("/backups", "Backups"), ("/settings", "Settings")]
 
 CSS = """
 :root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--mute:#5b6476;--line:#dfe3ea;--accent:#1f5fbf;
@@ -170,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect("/login")
         routes = {"/": self.home, "/documents": self.documents, "/checklist": self.checklist, "/interview": self.interview,
                   "/review": self.review, "/income": self.income, "/deductions": self.deductions,
-                  "/ledger": self.ledger, "/mileage": self.mileage, "/summary": self.summary, "/summary.pdf": self.summary_pdf, "/backups": self.backups, "/settings": self.settings}
+                  "/ledger": self.ledger, "/mileage": self.mileage, "/ifta": self.ifta_page, "/summary": self.summary, "/summary.pdf": self.summary_pdf, "/backups": self.backups, "/settings": self.settings}
         if path in routes:
             return routes[path](sess)
         self.send("<h1>Not found</h1>", 404)
@@ -193,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
                    "/backup": self.act_backup, "/settings": self.act_settings,
                    "/paperless-setup": self.act_paperless_setup, "/read-numbers": self.act_read,
                    "/by-hand": self.act_by_hand, "/interview": self.act_interview,
-                   "/ai-suggest": self.act_ai_suggest, "/admin": self.act_admin, "/da-install": self.act_da_install, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/perdiem": self.act_perdiem, "/ledger": self.act_ledger, "/summary": self.act_summary}
+                   "/ai-suggest": self.act_ai_suggest, "/admin": self.act_admin, "/da-install": self.act_da_install, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/perdiem": self.act_perdiem, "/ifta": self.act_ifta, "/ledger": self.act_ledger, "/summary": self.act_summary}
         if path in actions:
             return actions[path](form, sess)
         self.send("<h1>Not found</h1>", 404)
@@ -563,6 +563,84 @@ Miles</th><th></th></tr>{rows or "<tr><td colspan=5 class=mute>None yet.</td></t
 {self.perdiem_section(sess, year)}"""
         self.page("Travel", body, sess)
 
+    def ifta_page(self, sess):
+        year = self.year()
+        q = self.query()
+        quarter = int(q["q"]) if q.get("q", "") in ("1", "2", "3", "4") else (datetime.date.today().month - 1) // 3 + 1
+        truck = q.get("truck", "")
+        trucks = ifta.trucks(year)
+        if truck not in trucks:
+            truck = ""
+        default_start, default_end = ifta.default_irp_period(year)
+        try:
+            irp_start = datetime.date.fromisoformat(q.get("irp_start", "")) if q.get("irp_start") else default_start
+            irp_end = datetime.date.fromisoformat(q.get("irp_end", "")) if q.get("irp_end") else default_end
+        except ValueError:
+            irp_start, irp_end = default_start, default_end
+        rep = ifta.ifta_report(year, quarter, truck)
+        irp = ifta.irp_report(irp_start, irp_end, truck)
+        states = "".join(f"<option>{c}</option>" for c in ifta.ALL)
+        today = datetime.date.today().isoformat()
+        truck_opts = "".join(f'<option {"selected" if t == truck else ""}>{esc(t)}</option>' for t in trucks)
+
+        def num(v, digits=1):
+            return "" if v is None else f"{v:,.{digits}f}"
+        ifta_rows = "".join(
+            f"<tr><td>{r['jurisdiction']}{'' if r['member'] else ' <span class=mute>(not IFTA)</span>'}</td>"
+            f"<td style='text-align:right'>{num(r['miles'])}</td><td style='text-align:right'>{num(r['taxable_miles'])}</td>"
+            f"<td style='text-align:right'>{num(r['taxable_gallons'], 3)}</td><td style='text-align:right'>{num(r['paid_gallons'], 3)}</td>"
+            f"<td style='text-align:right'><b>{num(r['net_gallons'], 3)}</b></td></tr>" for r in rep["rows"])
+        irp_rows = "".join(
+            f"<tr><td>{r['jurisdiction']}{'' if r['member'] else ' <span class=mute>(not IRP)</span>'}</td>"
+            f"<td style='text-align:right'>{num(r['miles'])}</td><td style='text-align:right'>{r['percent']:.2f}%</td></tr>"
+            for r in irp["rows"])
+        recent = sorted(
+            [("miles", r) for r in ifta.load(year, "miles") if not r.get("removed")]
+            + [("fuel", r) for r in ifta.load(year, "fuel") if not r.get("removed")],
+            key=lambda x: x[1]["date"], reverse=True)[:30]
+        recent_rows = "".join(
+            f"<tr><td>{esc(r['date'])}</td><td>{esc(r['truck'])}</td><td>{esc(r['jurisdiction'])}</td><td>"
+            + (f"{esc(r['miles'])} miles" if kind == "miles" else f"{esc(r['gallons'])} gal")
+            + f"</td><td>{esc(r.get('trip') or r.get('vendor') or '')}</td><td>"
+            + self.button(sess, "/ifta", "Remove", {"do": "remove", "kind": kind, "id": r["id"]}, plain=True)
+            + "</td></tr>" for kind, r in recent)
+        quarters = "".join(f'<option value="{n}" {"selected" if n == quarter else ""}>Q{n}</option>' for n in (1, 2, 3, 4))
+        body = f"""<div class="card"><h2>Add miles</h2><form method="post" action="/ifta?year={year}">{self.csrf(sess)}
+<input type="hidden" name="do" value="miles"><p><input type="date" name="date" value="{today}">
+<input name="truck" placeholder="Truck" size="8" value="{esc(truck or (trucks[0] if trucks else 'Truck 1'))}">
+<select name="jurisdiction">{states}</select> <input name="miles" placeholder="Miles" size="7" inputmode="decimal">
+<input name="taxable" placeholder="Taxable (if less)" size="10" inputmode="decimal">
+<input name="trip" placeholder="Trip" size="16"> <button>Add</button></p></form>
+<h2>Add fuel bought</h2><form method="post" action="/ifta?year={year}">{self.csrf(sess)}
+<input type="hidden" name="do" value="fuel"><p><input type="date" name="date" value="{today}">
+<input name="truck" placeholder="Truck" size="8" value="{esc(truck or (trucks[0] if trucks else 'Truck 1'))}">
+<select name="jurisdiction">{states}</select> <input name="gallons" placeholder="Gallons" size="7" inputmode="decimal">
+<input name="cost" placeholder="Cost" size="8" inputmode="decimal"> <input name="vendor" placeholder="Where" size="14">
+<button>Add</button></p></form><p class="mute">Enter miles per state from your trip sheets or ELD, and every fuel
+receipt. Keep the receipts in 10-Trucking/Fuel.</p></div>
+<div class="card"><form method="get" action="/ifta"><input type="hidden" name="year" value="{year}">
+<select name="q">{quarters}</select> <select name="truck"><option value="">All trucks</option>{truck_opts}</select>
+<button class="plain">Show</button></form>
+<h2>IFTA {year} Q{quarter} ({rep["start"]} to {rep["end"]}, due {rep["due"]})</h2>
+<p>Total miles <b>{num(rep["total_miles"])}</b>, total gallons <b>{num(rep["total_gallons"], 3)}</b>,
+fleet MPG <b>{rep["mpg"] if rep["mpg"] else "n/a"}</b></p>
+<table><tr><th>State</th><th style="text-align:right">Miles</th><th style="text-align:right">Taxable miles</th>
+<th style="text-align:right">Taxable gal</th><th style="text-align:right">Tax-paid gal</th>
+<th style="text-align:right">Net taxable gal</th></tr>{ifta_rows or "<tr><td colspan=6 class=mute>No entries this quarter.</td></tr>"}</table>
+<p class="mute">Net taxable gallons times each state's rate for this quarter (IFTA tax rate matrix at iftach.org)
+gives the tax or credit. A negative number is a credit. This page does not use tax rates.</p></div>
+<div class="card"><h2>IRP miles by state</h2><form method="get" action="/ifta"><input type="hidden" name="year" value="{year}">
+<input type="hidden" name="q" value="{quarter}"><input type="hidden" name="truck" value="{esc(truck)}">
+From <input type="date" name="irp_start" value="{irp_start}"> to <input type="date" name="irp_end" value="{irp_end}">
+<button class="plain">Show</button></form><p>Total <b>{num(irp["total_miles"])}</b> miles.</p>
+<table><tr><th>State</th><th style="text-align:right">Miles</th><th style="text-align:right">Share</th></tr>
+{irp_rows or "<tr><td colspan=3 class=mute>No miles in this period.</td></tr>"}</table>
+<p class="mute">IRP renewals usually use July 1 to June 30 of the year before. Check the period on your renewal notice.</p>
+<p>{self.button(sess, "/ifta", "Save these reports as spreadsheet files", {"do": "save", "truck": truck})}</p></div>
+<div class="card"><h2>Latest entries</h2><table><tr><th>Date</th><th>Truck</th><th>State</th><th>Amount</th><th></th><th></th></tr>
+{recent_rows or "<tr><td colspan=6 class=mute>None yet.</td></tr>"}</table></div>"""
+        self.page("IFTA / IRP", body, sess)
+
     def perdiem_section(self, sess, year: int) -> str:
         t = perdiem.totals(year)
         trips = [r for r in perdiem.load(year) if not r.get("removed")]
@@ -769,6 +847,25 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
             else:
                 msg = perdiem.add_trip(year, form.get("leave", ""), form.get("back", ""), form.get("trip", ""))
         self.redirect(f"/mileage?year={year}", msg)
+
+    def act_ifta(self, form, sess):
+        year = self.year()
+        do = form.get("do")
+        with LOCK:
+            if do == "miles":
+                msg = ifta.add_miles(form.get("date", ""), form.get("truck", ""), form.get("jurisdiction", ""),
+                                     form.get("miles", ""), form.get("taxable", ""), form.get("trip", ""))
+            elif do == "fuel":
+                msg = ifta.add_fuel(form.get("date", ""), form.get("truck", ""), form.get("jurisdiction", ""),
+                                    form.get("gallons", ""), form.get("cost", ""), form.get("vendor", ""))
+            elif do == "remove" and form.get("kind") in ("miles", "fuel"):
+                msg = ifta.remove(year, form["kind"], form.get("id", ""))
+            elif do == "save":
+                files = ifta.save_reports(year, form.get("truck", ""))
+                msg = ("Saved " + ", ".join(files) + " in 10-Trucking/IFTA.") if files else "Nothing to save yet."
+            else:
+                msg = "Unknown action."
+        self.redirect(f"/ifta?year={year}", msg)
 
     def act_ledger(self, form, sess):
         year = self.year()

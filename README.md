@@ -46,7 +46,7 @@ It asks for your password (nothing shows while you type) and ends back at the pr
 with no red `E:` lines.
 
 **2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_0.7.0_all.deb` and `taxsuite_0.7.0_all.deb`.
+`taxsuite-stack_0.8.0_all.deb` and `taxsuite_0.8.0_all.deb`.
 
 **3. Go to the Downloads folder.**
 
@@ -58,7 +58,7 @@ cd ~/Downloads
 a few minutes.
 
 ```
-sudo apt install ./taxsuite-stack_0.7.0_all.deb ./taxsuite_0.7.0_all.deb
+sudo apt install ./taxsuite-stack_0.8.0_all.deb ./taxsuite_0.8.0_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -177,6 +177,12 @@ Nothing is used before you approve it.
 - The checklist questions ask about farming, renting out farmland and driving as an
   owner-operator or a company driver.
 - **Travel** has the mileage log and a days-away-from-home log for truck drivers' per diem.
+- **IFTA / IRP** page: log miles per state or province and every fuel purchase, per truck.
+  It shows each quarter's IFTA figures (total and taxable miles, fleet MPG, taxable gallons,
+  tax-paid gallons and net taxable gallons per jurisdiction, with the due date) and IRP miles
+  and percentages per jurisdiction for the reporting period (July 1 to June 30 by default).
+  **Save these reports as spreadsheet files** writes CSVs into 10-Trucking/IFTA. It does not
+  use tax rates; multiply the net gallons by the quarter's rates from iftach.org when you file.
 - A hobby farm is taxed differently from a farm run as a business. Ask whoever prepares the
   return which one applies; the suite only keeps the records.
 
@@ -205,6 +211,7 @@ Nothing is used before you approve it.
 | `taxsuite sync` | Copies filed documents from Paperless into TaxVault |
 | `taxsuite read-numbers` | Reads W-2/1099 amounts into the review queue |
 | `taxsuite summary 2025` | Makes the year's summary page and PDF |
+| `taxsuite ifta-report 2025` | Saves the IFTA quarters and IRP miles as CSV files |
 | `taxsuite backup [folder]` | Makes one backup file and checks it |
 | `taxsuite backup-usb [drive]` | Makes a backup and an encrypted copy on a USB drive |
 | `taxsuite hermes-setup` | Installs Hermes and points it at the local AI |
