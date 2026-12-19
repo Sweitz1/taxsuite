@@ -90,6 +90,26 @@ class DeviceTests(unittest.TestCase):
         self.assertIn("paper in the feeder", r["message"])
         self.assertIn("Pick a scanner", devices.scan("", "ADF")["message"])
 
+    def test_canon_pixma(self):
+        devices.can_scan = lambda: True
+        listing = ("device `pixma:MG7700_192.168.1.50' is a CANON Canon PIXMA TR8600 Series multi-function peripheral\n"
+                   "device `airscan:e0:Canon TR8600 series' is a eSCL Canon TR8600 series ip=192.168.1.50\n")
+        run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, listing, "")  # noqa: E731
+        found = devices.find_scanners(runner=run)
+        self.assertEqual([d["device"][:6] for d in found], ["airsca", "pixma:"])
+        srcs = ["Flatbed", "Automatic Document Feeder", "ADF Duplex"]
+        self.assertEqual(devices.default_source(srcs), "Automatic Document Feeder")
+        self.assertTrue(devices.is_feeder("Automatic Document Feeder"))
+        self.assertFalse(devices.is_feeder("Flatbed"))
+        try:
+            import img2pdf  # noqa: F401
+        except ImportError:
+            self.skipTest("img2pdf not installed")
+        fake = FakeRun(pages=2)
+        r = devices.scan("pixma:MG7700", "Automatic Document Feeder", separate=True, runner=fake)
+        self.assertEqual(r["pages"], 2)
+        self.assertTrue(any(c.startswith("--batch=") for c in fake.calls[0]))
+
     def test_print(self):
         devices.can_print = lambda: True
         run = FakeRun()

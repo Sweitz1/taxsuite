@@ -1052,7 +1052,7 @@ folder. The <mark>highlighted</mark> words show what was read. Totals are not co
         if not s.get("scanner_device"):
             return (f'<div class="card"><h2>Scan from the printer</h2><p>Pick your scanner in '
                     f'<a href="/settings?year={self.year()}">Settings</a> (Printer and scanner) first.</p></div>')
-        srcs = SCAN_SOURCES.get(s["scanner_device"]) or ["ADF", "ADF Duplex", "Flatbed"]
+        srcs = s.get("scan_sources") or SCAN_SOURCES.get(s["scanner_device"]) or ["ADF", "ADF Duplex", "Flatbed"]
         opts = "".join(f'<option {"selected" if x == s.get("scan_source") else ""}>{esc(x)}</option>' for x in srcs)
         return f"""<div class="card"><h2>Scan from the printer</h2>
 <form method="post" action="/scan?year={self.year()}">{self.csrf(sess)}
@@ -1087,7 +1087,7 @@ on the same Wi-Fi, then press Look for scanners again. Printers appear by themse
     def act_scan(self, form, sess):
         s = config.load_settings()
         source = form.get("source", "ADF")
-        if source in (SCAN_SOURCES.get(s.get("scanner_device")) or ["ADF", "ADF Duplex", "Flatbed"]):
+        if source in (s.get("scan_sources") or SCAN_SOURCES.get(s.get("scanner_device")) or ["ADF", "ADF Duplex", "Flatbed"]):
             s["scan_source"] = source
             config.save_settings(s)
         separate = form.get("separate") == "on"
@@ -1108,6 +1108,10 @@ on the same Wi-Fi, then press Look for scanners again. Printers appear by themse
         s = config.load_settings()
         known = {d["device"] for d in FOUND_SCANNERS} | {s.get("scanner_device", "")}
         if form.get("scanner", "") in known | {""}:
+            if form.get("scanner", "") != s.get("scanner_device"):
+                srcs = SCAN_SOURCES.get(form.get("scanner", "")) or []
+                s["scan_sources"] = srcs
+                s["scan_source"] = devices.default_source(srcs) if srcs else "ADF"
             s["scanner_device"] = form.get("scanner", "")
         if form.get("printer", "") in set(devices.printers()) | {""}:
             s["printer"] = form.get("printer", "")

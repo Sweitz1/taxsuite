@@ -315,6 +315,12 @@ SANE with sane-airscan, ipp-usb for USB, and CUPS).
 
 The Scan button also works from your phone on the home Wi-Fi: it scans on the printer.
 
+**Canon PIXMA TR8620 / TR8622 series** (20-sheet feeder, AirPrint, Ethernet): expected to work
+both ways, through AirPrint scanning and through SANE's own Canon PIXMA support. If both show up
+under Look for scanners, pick the one that starts with "eSCL". Its feeder is called
+"Automatic Document Feeder" there; it scans one side, so for two-sided forms scan the fronts,
+flip the stack and scan again. Not yet tried on real hardware.
+
 ## Receipts sort themselves, and highlights
 
 - **Automatic sorting** (Receipts page, under More): every 15 minutes, new documents in Paperless

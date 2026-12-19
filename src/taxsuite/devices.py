@@ -22,6 +22,18 @@ RESOLUTIONS = (150, 200, 300, 600)
 MODES = ("Gray", "Color")
 
 
+def is_feeder(source: str) -> bool:
+    """ADF names differ by backend: "ADF", "ADF Duplex" (eSCL), "Automatic Document Feeder" (Canon pixma)."""
+    s = source.lower()
+    return "adf" in s or "feeder" in s
+
+
+def default_source(srcs: list[str]) -> str:
+    """The plain one-sided feeder if there is one, otherwise the first source."""
+    feeders = [x for x in srcs if is_feeder(x) and "duplex" not in x.lower()]
+    return (feeders or srcs or ["ADF"])[0]
+
+
 def can_scan() -> bool:
     return shutil.which("scanimage") is not None
 
@@ -39,8 +51,12 @@ def find_scanners(runner=subprocess.run) -> list[dict]:
     except (OSError, subprocess.TimeoutExpired):
         return []
     found = [{"device": m.group(1), "label": m.group(2).strip()} for m in DEVICE_LINE.finditer(out)]
-    # The same scanner can appear twice (eSCL and WSD); keep eSCL first.
-    return sorted(found, key=lambda d: (not d["device"].startswith("airscan:e"), d["device"]))
+    # The same scanner can appear more than once (eSCL, WSD, and a maker's own backend such as
+    # Canon "pixma:"). AirPrint scanning (eSCL) is listed first, the maker's backend next.
+    def rank(d):
+        dev = d["device"]
+        return (0 if dev.startswith("airscan:e") else 1 if not dev.startswith("airscan:") else 2, dev)
+    return sorted(found, key=rank)
 
 
 def sources(device: str, runner=subprocess.run) -> list[str]:
@@ -84,7 +100,7 @@ def scan(device: str, source: str = "ADF", resolution: int = 300, mode: str = "G
         cmd = ["scanimage", "-d", device, "--resolution", str(resolution), "--mode", mode, "--format=jpeg"]
         if source:
             cmd += ["--source", source]
-        if source.lower().startswith("adf"):
+        if is_feeder(source):
             cmd += [f"--batch={tmp}/page-%03d.jpg"]
         else:
             cmd += ["-o", f"{tmp}/page-001.jpg"]
@@ -95,7 +111,7 @@ def scan(device: str, source: str = "ADF", resolution: int = 300, mode: str = "G
         pages = sorted(p for p in Path(tmp).glob("page-*.jpg") if p.stat().st_size > 0)
         if not pages:
             err = (proc.stderr or "").strip().splitlines()[-1:] or ["no pages came back"]
-            hint = " Is there paper in the feeder?" if source.lower().startswith("adf") else ""
+            hint = " Is there paper in the feeder?" if is_feeder(source) else ""
             return {"files": [], "pages": 0, "message": f"Nothing was scanned: {err[0]}.{hint}"}
         stamp = datetime.datetime.now().strftime("%Y-%m-%d %H-%M-%S")
         files = []

@@ -59,6 +59,7 @@ DEFAULTS = {
     "auto_sort_ai": True,
     "scanner_device": "",
     "scan_source": "ADF",
+    "scan_sources": [],
     "scan_resolution": 300,
     "scan_mode": "Gray",
     "printer": "",
