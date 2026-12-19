@@ -18,7 +18,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, ai, backup, config, docassemble, extract, family, filing, hermes, insights, ifta, interview, perdiem, records, tls, ledger, paperless, stack, summary, vault
+from . import __version__, ai, backup, config, docassemble, extract, family, filing, preparer, hermes, insights, ifta, interview, perdiem, records, tls, ledger, paperless, stack, summary, vault
 
 SESSION_HOURS = 12
 MAX_UPLOAD = 60 * 1024 * 1024
@@ -210,7 +210,7 @@ class Handler(BaseHTTPRequestHandler):
                    "/paperless-setup": self.act_paperless_setup, "/read-numbers": self.act_read,
                    "/by-hand": self.act_by_hand, "/interview": self.act_interview,
                    "/ai-suggest": self.act_ai_suggest, "/admin": self.act_admin, "/da-install": self.act_da_install, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/perdiem": self.act_perdiem, "/ifta": self.act_ifta, "/trucks": self.act_trucks, "/farm": self.act_farm, "/renewals": self.act_renewals,
-                   "/people": self.act_people, "/ready": self.act_ready, "/family-link": self.act_family_link, "/pull-model": self.act_pull_model, "/https": self.act_https,
+                   "/people": self.act_people, "/ready": self.act_ready, "/packet": self.act_packet, "/family-link": self.act_family_link, "/pull-model": self.act_pull_model, "/https": self.act_https,
                    "/equipment": self.act_equipment, "/estimated": self.act_estimated, "/capture": self.act_capture, "/ledger": self.act_ledger, "/summary": self.act_summary}
         if path in actions:
             return actions[path](form, sess)
@@ -976,7 +976,8 @@ Panel password. They can only upload; they can't see anything. It works only on 
 <p>Makes the {year} summary packet and copies your income and deduction forms into
 <code>{esc(folder)}</code>. Nothing is moved or deleted.</p>
 <p>{self.button(sess, "/ready", "Make the Ready to file folder")}</p>{self.job_note("ready")}</div>
-<div class="card"><h2>2. File with approved software</h2>
+{self.packet_card(sess, year)}
+<div class="card"><h2>3. File with approved software</h2>
 <p>The Tax Suite does not send returns to the IRS. Only IRS-approved software can e-file. Open the folder
 above next to your filing software, or give it to your tax preparer. IRS Direct File is not offered in 2026.</p>
 <ul>{links}</ul><p class="mute">Links checked {filing.DEADLINES_CHECKED}. Check them again each year.</p></div>
@@ -985,6 +986,42 @@ above next to your filing software, or give it to your tax preparer. IRS Direct 
 <p class="mute">Moved off weekends; a holiday can move a date one more day. Estimated tax dates are on the
 Income page. Checked {filing.DEADLINES_CHECKED}; check them again each year.</p></div>"""
         self.page("Ready to file", body, sess)
+
+    def packet_card(self, sess, year: int) -> str:
+        made = preparer.packets(year)
+        drives = backup.usb_drives()
+        rows = ""
+        for p in made[:5]:
+            usb = "".join(self.button(sess, "/packet", f"Copy to {Path(d).name}", {"do": "usb", "file": p.name, "drive": d},
+                                      plain=True) for d in drives)
+            rows += f"<tr><td>{esc(p.name)}</td><td>{round(p.stat().st_size / 1e6, 1)} MB</td><td>{usb}</td></tr>"
+        table = (f"<table><tr><th>Packet</th><th>Size</th><th></th></tr>{rows}</table>"
+                 + ("" if drives else '<p class="mute">Plug in a USB drive and reload to copy a packet to it.</p>')) if made else ""
+        return f"""<div class="card"><h2>2. Packet for your tax preparer</h2>
+<p>One ZIP file to hand to a tax preparer before anything is filed: a single PDF with a cover page, the summary
+and every form in order (with bookmarks), spreadsheet files of the approved amounts and logs, and the original
+files. Their software reads PDFs and spreadsheets; no tax program can import another program's own file.</p>
+<p>{self.button(sess, "/packet", "Make the packet", {"do": "make"})}</p>{self.job_note("packet")}{table}
+<p class="mute">Saved in <code>{esc(filing.ready_folder(year))}</code>. Give it to your preparer on a USB drive or
+through their secure upload page. Don't send it by plain email: it holds your tax papers.</p></div>"""
+
+    def act_packet(self, form, sess):
+        year = self.year()
+        if form.get("do") == "usb":
+            match = [p for p in preparer.packets(year) if p.name == form.get("file")]
+            drive = form.get("drive", "")
+            if not match or drive not in backup.usb_drives():
+                return self.redirect(f"/ready?year={year}", "That packet or drive was not found.")
+            run_job("packet", lambda: "Copied to " + preparer.copy_to_usb(str(match[0]), drive))
+            return self.redirect(f"/ready?year={year}", "Copying to the USB drive.")
+
+        def make():
+            r = preparer.build(year)
+            extra = f" {len(r['skipped'])} file(s) are only in the ZIP, not the PDF." if r["skipped"] else ""
+            notes = (" " + " ".join(r["notes"])) if r["notes"] else ""
+            return f"Made {Path(r['file']).name} ({r['size_mb']} MB, {r['in_pdf']} documents in the PDF).{extra}{notes}"
+        run_job("packet", make)
+        self.redirect(f"/ready?year={year}", "Making the packet. This can take a few minutes.")
 
     def act_ready(self, form, sess):
         year = self.year()

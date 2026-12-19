@@ -96,7 +96,7 @@ It asks for your password (nothing shows while you type) and ends back at the pr
 with no red `E:` lines.
 
 **2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_1.3.0_all.deb` and `taxsuite_1.3.0_all.deb`.
+`taxsuite-stack_1.4.0_all.deb` and `taxsuite_1.4.0_all.deb`.
 
 **3. Go to the Downloads folder.**
 
@@ -108,7 +108,7 @@ cd ~/Downloads
 a few minutes.
 
 ```
-sudo apt install ./taxsuite-stack_1.3.0_all.deb ./taxsuite_1.3.0_all.deb
+sudo apt install ./taxsuite-stack_1.4.0_all.deb ./taxsuite_1.4.0_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -277,6 +277,15 @@ Nothing is used before you approve it.
   tax site and UCR. It also lists the dates coming due in the next year (W-2s, returns,
   extensions, IFTA quarters, Form 2290, UCR). Dates and links were checked on 2026-12-19;
   check them again each year. Dates due in the next three weeks also show on Home.
+- **Packet for your tax preparer** (Ready to file page, or `taxsuite preparer-packet 2026`): one
+  ZIP file to hand over before anything is filed. Inside: one PDF with a cover page (open items,
+  approved amounts, list of documents), the summary, then every form in order with a bookmark for
+  each; spreadsheet (CSV) files of the approved amounts, ledger totals, IFTA, mileage, per diem,
+  farm, Form 2290 and equipment logs; the original files, unchanged; and checksums. Last year's
+  filed return is added if it is in `06-Filed-Return`. Copy it to a USB drive with one button, or
+  use your preparer's secure upload. Don't send it by plain email. Preparers' software (H&R Block,
+  Drake, Lacerte, UltraTax and others) reads PDFs and spreadsheets; no tax program can import
+  another program's own return file, so the packet uses only open formats.
 - **Signing** (page): DocuSeal, a free signing tool that runs on the Pi. Turn it on in
   Settings and press Start everything. It opens at port 3000. Put PDFs to sign in
   `~/TaxVault/To-sign`. People outside your home network can't reach it. For the IRS e-file
@@ -328,6 +337,7 @@ numbers. Bigger models answer better but are slower and need more memory.
 | Command | What it does |
 |---|---|
 | `taxsuite setup` | First-time setup. Safe to run again: it only adds what is missing. |
+| `taxsuite preparer-packet 2026` | One ZIP of the year's papers for a tax preparer (`--usb` to copy it) |
 | `taxsuite doctor` | Checks every part and saves a report that is safe to share |
 | `taxsuite demo` | A separate panel with made-up papers on port 8801 |
 | `taxsuite status` | Shows the containers, Ollama and free disk space |

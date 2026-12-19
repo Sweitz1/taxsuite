@@ -81,6 +81,13 @@ def checks() -> list[tuple[str, str, str]]:
         state = OK if found else (WARN if cmd == "ufw" else FAIL)
         add(state, f"Program: {cmd}", found or f"missing (needed for {why})")
 
+    for mod, pkg in (("pypdf", "python3-pypdf"), ("img2pdf", "python3-img2pdf")):
+        try:
+            __import__(mod)
+            add(OK, f"Library: {mod}", "installed")
+        except ImportError:
+            add(WARN, f"Library: {mod}", f"missing (preparer packet PDF). Run  sudo apt install {pkg}")
+
     code, out = _run(*stack.compose_cmd("version", "--short")) if shutil.which("docker") else (1, "no docker")
     add(OK if code == 0 else FAIL, "Docker Compose", out.splitlines()[0] if out else "")
 

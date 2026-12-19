@@ -99,19 +99,23 @@ def make_packet(year: int) -> dict:
     html_path = folder / f"summary-{year}.html"
     html_path.write_text(build_html(year))
     result = {"html": str(html_path), "pdf": None, "error": None}
+    result["pdf"], result["error"] = html_to_pdf(html_path)
+    return result
+
+
+def html_to_pdf(html_path: Path) -> tuple[str | None, str | None]:
+    """Turn a web page into a PDF next to it with LibreOffice. Returns (pdf path, error)."""
     soffice = shutil.which("soffice") or shutil.which("libreoffice")
     if not soffice:
-        result["error"] = "LibreOffice is not installed, so only the web page was made."
-        return result
+        return None, "LibreOffice is not installed, so only the web page was made."
+    folder = html_path.parent
     profile = Path.home() / ".cache" / "taxsuite" / "lo-profile"
     profile.mkdir(parents=True, exist_ok=True)
     proc = subprocess.run(
         [soffice, f"-env:UserInstallation=file://{profile}", "--headless", "--norestore",
          "--convert-to", "pdf:writer_web_pdf_Export", "--outdir", str(folder), str(html_path)],
         capture_output=True, text=True, timeout=180)
-    pdf = folder / f"summary-{year}.pdf"
+    pdf = folder / (html_path.stem + ".pdf")
     if proc.returncode == 0 and pdf.exists() and pdf.stat().st_mtime >= html_path.stat().st_mtime:
-        result["pdf"] = str(pdf)
-    else:
-        result["error"] = "LibreOffice could not make the PDF: " + (proc.stderr or proc.stdout).strip()[-300:]
-    return result
+        return str(pdf), None
+    return None, "LibreOffice could not make the PDF: " + (proc.stderr or proc.stdout).strip()[-300:]

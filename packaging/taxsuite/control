@@ -4,7 +4,7 @@ Architecture: all
 Maintainer: Tax Suite owner <noreply@localhost>
 Section: misc
 Priority: optional
-Depends: taxsuite-stack (>= @VERSION@), python3 (>= 3.11), sudo, xdg-utils, adduser
+Depends: taxsuite-stack (>= @VERSION@), python3 (>= 3.11), python3-pypdf, python3-img2pdf, sudo, xdg-utils, adduser
 Description: Personal tax document suite for a Raspberry Pi
  One web Control Panel on port 8800 for Paperless, Docassemble and the
  TaxVault folders (~/TaxVault/<year>/<category>). Run "taxsuite setup" as

@@ -244,6 +244,21 @@ def cmd_docassemble_install(args) -> int:
     return 0
 
 
+def cmd_packet(args) -> int:
+    from . import preparer
+    say("Making the packet. This can take a few minutes...")
+    r = preparer.build(args.year)
+    say(f"Made {r['file']} ({r['size_mb']} MB): {r['documents']} documents, {r['in_pdf']} in the PDF, "
+        f"{r['spreadsheets']} spreadsheets.")
+    for rel, why in r["skipped"].items():
+        say(f"  Only in the ZIP: {rel} ({why})")
+    for note in r["notes"]:
+        say("  Note: " + note)
+    if args.usb:
+        say("Copied to " + preparer.copy_to_usb(r["file"], args.usb))
+    return 0
+
+
 def cmd_doctor(args) -> int:
     from . import doctor
     text, fails = doctor.report()
@@ -284,6 +299,10 @@ def main(argv=None) -> int:
     sub.add_parser("docassemble-install", help="put the checklist interview into Docassemble").set_defaults(
         func=cmd_docassemble_install)
     sub.add_parser("firewall", help="allow the panel on the home network").set_defaults(func=cmd_firewall)
+    p = sub.add_parser("preparer-packet", help="make one ZIP of the year's papers for a tax preparer")
+    p.add_argument("year", type=int)
+    p.add_argument("--usb", default="", help="also copy it to this USB drive folder, e.g. /media/me/USB")
+    p.set_defaults(func=cmd_packet)
     p = sub.add_parser("doctor", help="check every part and print a report that is safe to share")
     p.set_defaults(func=cmd_doctor)
     p = sub.add_parser("demo", help="open a separate panel with made-up sample papers (port 8801)")
