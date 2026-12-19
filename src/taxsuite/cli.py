@@ -252,7 +252,7 @@ def cmd_firewall(args) -> int:
     port = str(config.load_settings()["panel_port"])
     for net in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12"):
         subprocess.run(["sudo", "ufw", "allow", "from", net, "to", "any", "port", port, "proto", "tcp"])
-    say("Done. Note: Docker opens ports 8000 and 8080 itself. Keep router port forwarding off.")
+    say("Done. Note: Docker opens ports 8000, 8080 and 3000 itself. Keep router port forwarding off.")
     return 0
 
 

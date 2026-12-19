@@ -46,3 +46,12 @@ services:
       - ${TS_CONFIG}/docassemble-secrets.env
     environment:
       TIMEZONE: ${TS_TZ:-UTC}
+
+  docuseal:
+    image: docker.io/docuseal/docuseal:3.4.3
+    profiles: ["docuseal"]
+    restart: unless-stopped
+    ports:
+      - "${TS_BIND:-0.0.0.0}:3000:3000"
+    volumes:
+      - ${TS_DATA}/docuseal:/data

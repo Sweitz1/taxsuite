@@ -52,6 +52,7 @@ DEFAULTS = {
     "timezone": system_timezone(),
     "bind": "0.0.0.0",
     "docassemble": False,
+    "docuseal": False,
     "ollama_url": "http://127.0.0.1:11434",
     "ollama_model": "llama3.2:1b",       # fast model for sorting receipts
     "assistant_model": "lfm3:1.7b",      # reasoning model (thinking + tools) for Hermes
@@ -101,7 +102,7 @@ def write_stack_env(settings: dict) -> None:
         "TS_TZ": settings["timezone"],
         "TS_BIND": settings["bind"],
     }
-    profiles = ["docassemble"] if settings.get("docassemble") else []
+    profiles = [p for p in ("docassemble", "docuseal") if settings.get(p)]
     lines["COMPOSE_PROFILES"] = ",".join(profiles)
     _private_write(STACK_ENV, "".join(f"{k}={v}\n" for k, v in lines.items()))
 

@@ -26,9 +26,10 @@ def run(*args: str, capture: bool = False, timeout: int | None = None) -> subpro
 
 def ensure_data_dirs(settings: dict) -> None:
     vault = config.vault_path(settings)
-    for sub in ["paperless/data", "paperless/media", "paperless/export", "valkey", "docassemble"]:
+    for sub in ["paperless/data", "paperless/media", "paperless/export", "valkey", "docassemble", "docuseal"]:
         (config.DATA_DIR / sub).mkdir(parents=True, exist_ok=True)
     (vault / "00-Inbox").mkdir(parents=True, exist_ok=True)
+    (vault / "To-sign").mkdir(parents=True, exist_ok=True)
 
 
 def up() -> int:

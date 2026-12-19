@@ -18,7 +18,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, ai, backup, config, docassemble, extract, family, hermes, insights, ifta, interview, perdiem, records, tls, ledger, paperless, stack, summary, vault
+from . import __version__, ai, backup, config, docassemble, extract, family, filing, hermes, insights, ifta, interview, perdiem, records, tls, ledger, paperless, stack, summary, vault
 
 SESSION_HOURS = 12
 MAX_UPLOAD = 60 * 1024 * 1024
@@ -30,8 +30,8 @@ LOCK = threading.Lock()
 NAV = [("/", "Home"), ("/documents", "Documents"), ("/checklist", "Checklist"), ("/review", "Review queue"),
        ("/income", "Income"), ("/deductions", "Deductions"), ("/ledger", "Ledger"), ("/summary", "Summary")]
 NAV2 = [("/mileage", "Travel"), ("/ifta", "IFTA / IRP"), ("/trucks", "Form 2290"), ("/equipment", "Equipment"),
-        ("/farm", "Farm"), ("/renewals", "Renewals"), ("/keep", "Keep or shred"), ("/backups", "Backups"),
-        ("/settings", "Settings")]
+        ("/farm", "Farm"), ("/renewals", "Renewals"), ("/keep", "Keep or shred"), ("/ready", "Ready to file"),
+        ("/signing", "Signing"), ("/backups", "Backups"), ("/settings", "Settings")]
 
 CSS = """
 :root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--mute:#5b6476;--line:#dfe3ea;--accent:#1f5fbf;
@@ -171,6 +171,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path
         if path == "/login":
             return self.login_page()
+        if path.startswith("/drop/"):
+            return self.drop_page(path[6:])
         sess = self.session()
         if sess is None:
             return self.redirect("/login")
@@ -178,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
                   "/review": self.review, "/income": self.income, "/deductions": self.deductions,
                   "/ledger": self.ledger, "/mileage": self.mileage, "/ifta": self.ifta_page, "/trucks": self.trucks_page, "/farm": self.farm_page, "/renewals": self.renewals_page,
                   "/keep": self.keep_page,
-                  "/equipment": self.equipment_page, "/capture": self.capture_page, "/summary": self.summary, "/summary.pdf": self.summary_pdf, "/backups": self.backups, "/settings": self.settings}
+                  "/equipment": self.equipment_page, "/capture": self.capture_page, "/ready": self.ready_page, "/signing": self.signing_page, "/summary": self.summary, "/summary.pdf": self.summary_pdf, "/backups": self.backups, "/settings": self.settings}
         if path in routes:
             return routes[path](sess)
         self.send("<h1>Not found</h1>", 404)
@@ -191,6 +193,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(f"<p>{esc(exc)}</p>", 413)
         if path == "/login":
             return self.login(form)
+        if path.startswith("/drop/"):
+            return self.act_drop(path[6:], form)
         sess = self.session()
         if sess is None:
             return self.redirect("/login")
@@ -202,7 +206,7 @@ class Handler(BaseHTTPRequestHandler):
                    "/paperless-setup": self.act_paperless_setup, "/read-numbers": self.act_read,
                    "/by-hand": self.act_by_hand, "/interview": self.act_interview,
                    "/ai-suggest": self.act_ai_suggest, "/admin": self.act_admin, "/da-install": self.act_da_install, "/ai-review": self.act_ai_review, "/mileage": self.act_mileage, "/perdiem": self.act_perdiem, "/ifta": self.act_ifta, "/trucks": self.act_trucks, "/farm": self.act_farm, "/renewals": self.act_renewals,
-                   "/people": self.act_people, "/pull-model": self.act_pull_model, "/https": self.act_https,
+                   "/people": self.act_people, "/ready": self.act_ready, "/family-link": self.act_family_link, "/pull-model": self.act_pull_model, "/https": self.act_https,
                    "/equipment": self.act_equipment, "/estimated": self.act_estimated, "/capture": self.act_capture, "/ledger": self.act_ledger, "/summary": self.act_summary}
         if path in actions:
             return actions[path](form, sess)
@@ -272,7 +276,7 @@ on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></
         def svc(name, label, port):
             r = by_service.get(name)
             if not r:
-                state = '<span class="bad">not created</span>' if name != "docassemble" or settings["docassemble"] \
+                state = '<span class="bad">not created</span>' if name not in ("docassemble", "docuseal") or settings[name] \
                     else '<span class="mute">turned off in Settings</span>'
             else:
                 ok = r["state"] == "running" and r["health"] in ("", "healthy")
@@ -293,7 +297,7 @@ on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></
         year = self.year()
         counts = vault.summary(year) if (config.vault_path() / str(year)).exists() else []
         total = sum(r["count"] for r in counts)
-        notes = self.backup_warning() + family.renewal_reminders() + records.reminders() + insights.missing_documents(year)
+        notes = self.backup_warning() + filing.deadline_reminders() + family.renewal_reminders() + records.reminders() + insights.missing_documents(year)
         season = insights.season_reminder()
         alerts = ""
         if season or notes:
@@ -303,6 +307,7 @@ on the Pi. Run <code>taxsuite logins</code> to see it.</p></div></main></body></
         body = alerts + f"""<div class="card"><h2>Health</h2><table><tr><th>Part</th><th>State</th><th></th></tr>
 {svc("paperless", "Paperless (documents)", 8000)}{svc("broker", "Paperless broker", None)}
 {svc("docassemble", "Docassemble (interviews)", 8080)}
+{svc("docuseal", "DocuSeal (signing)", 3000)}
 <tr><td>Local AI (Ollama)</td><td>{ai_html}</td><td></td></tr>
 <tr><td>Free disk space</td><td class="{free_cls}">{free} GB</td><td></td></tr></table>
 <p>{self.button(sess, "/stack", "Start everything", {"do": "up"})}
@@ -899,6 +904,112 @@ style="display:block;margin:1rem auto"></label></p><p><button style="font-size:1
 add it to your home screen. Nothing is sent over the internet.</p></div>"""
         self.page("Capture a receipt", body, sess)
 
+    def host_url(self) -> str:
+        host = self.headers.get("Host") or "localhost:8800"
+        return ("https://" if tls.enabled() else "http://") + host
+
+    def family_link_card(self, sess) -> str:
+        token = filing.family_token()
+        if token:
+            link = f"{self.host_url()}/drop/{token}"
+            state = (f'<p>The link is on. Send it to family members on your home Wi-Fi:</p><p><code>{esc(link)}</code></p>'
+                     f'<p>{self.button(sess, "/family-link", "Make a new link (the old one stops working)", {"do": "new"}, plain=True)}'
+                     f' {self.button(sess, "/family-link", "Turn the link off", {"do": "off"}, plain=True)}</p>')
+        else:
+            state = f'<p>The link is off.</p><p>{self.button(sess, "/family-link", "Turn on a family upload link", {"do": "new"})}</p>'
+        return f"""<div class="card"><h2>Family upload link</h2>
+<p>A page where family members can send photos and PDFs straight into the Paperless inbox, without the Control
+Panel password. They can only upload; they can't see anything. It works only on your home Wi-Fi.</p>{state}</div>"""
+
+    def drop_form(self, token: str, note: str = "") -> str:
+        note_html = f'<p class="ok">{esc(note)}</p>' if note else ""
+        return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Send papers · Tax Suite</title>
+<style>{CSS}</style></head><body><main><h1>Send papers</h1>{note_html}<div class="card">
+<form method="post" action="/drop/{esc(token)}" enctype="multipart/form-data">
+<p><label>Your name<br><input name="who" maxlength="40"></label></p>
+<p><label class="btn" style="font-size:1.2rem;padding:.8rem 1.2rem">Choose photos or PDFs
+<input type="file" name="files" accept="image/*,.pdf" multiple style="display:block;margin:1rem auto"></label></p>
+<p><button style="font-size:1.2rem">Send</button></p></form>
+<p class="mute">Photos and PDFs only. They go to the family's document inbox on this computer.</p></div></main></body></html>"""
+
+    def drop_page(self, token: str):
+        if not filing.token_ok(token):
+            return self.send("<h1>Not found</h1>", 404)
+        self.send(self.drop_form(token))
+
+    def act_drop(self, token: str, form):
+        if not filing.token_ok(token):
+            return self.send("<h1>Not found</h1>", 404)
+        who = filing.clean_name(form.get("who", ""))
+        saved = filing.save_to_inbox(form.get("_files", []), prefix=f"from {who}" if who else "family",
+                                     check_content=True)
+        self.send(self.drop_form(token, f"Thank you. {saved} file(s) sent." if saved else
+                                 "Nothing was sent. Choose a photo or a PDF."))
+
+    def act_family_link(self, form, sess):
+        if form.get("do") == "off":
+            filing.family_link_off()
+            msg = "The family upload link is off."
+        else:
+            filing.new_family_token()
+            msg = "A new family upload link is ready."
+        self.redirect(f"/settings?year={self.year()}", msg)
+
+    def ready_page(self, sess):
+        year = self.year()
+        folder = filing.ready_folder(year)
+        links = "".join(f'<li><a href="{esc(u)}" target="_blank" rel="noopener">{esc(n)}</a>: {esc(d)}</li>'
+                        for n, u, d in filing.LINKS)
+        dates = "".join(f"<tr><td>{d['due']}</td><td>{esc(d['what'])}</td><td>{esc(d['who'])}</td></tr>"
+                        for d in filing.upcoming(days=366))
+        pending = len([i for i in self.queue(year) if i.get("status") == "pending"])
+        warn = (f'<p class="warn">{pending} numbers are still waiting in the <a href="/review?year={year}">review queue</a>. '
+                'Approve or fix them first.</p>') if pending else ""
+        body = f"""<div class="card"><h2>1. Gather everything in one folder</h2>{warn}
+<p>Makes the {year} summary packet and copies your income and deduction forms into
+<code>{esc(folder)}</code>. Nothing is moved or deleted.</p>
+<p>{self.button(sess, "/ready", "Make the Ready to file folder")}</p>{self.job_note("ready")}</div>
+<div class="card"><h2>2. File with approved software</h2>
+<p>The Tax Suite does not send returns to the IRS. Only IRS-approved software can e-file. Open the folder
+above next to your filing software, or give it to your tax preparer. IRS Direct File is not offered in 2026.</p>
+<ul>{links}</ul><p class="mute">Links checked {filing.DEADLINES_CHECKED}. Check them again each year.</p></div>
+<div class="card"><h2>Coming due in the next year</h2>
+<table><tr><th>Date</th><th>What</th><th>For</th></tr>{dates}</table>
+<p class="mute">Moved off weekends; a holiday can move a date one more day. Estimated tax dates are on the
+Income page. Checked {filing.DEADLINES_CHECKED}; check them again each year.</p></div>"""
+        self.page("Ready to file", body, sess)
+
+    def act_ready(self, form, sess):
+        year = self.year()
+
+        def make():
+            r = filing.prepare(year)
+            note = f" {r['pdf_error']}" if r["pdf_error"] else ""
+            return f"Copied {r['copied']} new file(s) to {r['folder']}.{note}"
+        run_job("ready", make)
+        self.redirect(f"/ready?year={year}", "Gathering the files.")
+
+    def signing_page(self, sess):
+        s = config.load_settings()
+        host = (self.headers.get("Host") or "localhost").split(":")[0]
+        folder = filing.to_sign_folder()
+        if s["docuseal"]:
+            state = (f'<p>DocuSeal is on. <a href="http://{esc(host)}:3000/" target="_blank" rel="noopener">Open DocuSeal</a></p>')
+        else:
+            state = (f'<p class="warn">DocuSeal is off. Turn it on in <a href="/settings?year={self.year()}">Settings</a>, '
+                     'then press Start everything on Home.</p>')
+        body = f"""<div class="card"><h2>Sign documents on the Pi</h2>{state}
+<p>DocuSeal is a free signing tool that runs on this Pi, so your papers stay at home.</p>
+<ol><li>The first time you open it, DocuSeal asks you to make its own login. Save it in KeePassXC.</li>
+<li>Put the PDF to sign in <code>{esc(folder)}</code>, then upload it in DocuSeal and place the signature boxes.</li>
+<li>Sign it yourself, or copy the signing link for a family member on your home Wi-Fi.</li>
+<li>Download the signed PDF and upload it on the <a href="/documents?year={self.year()}">Documents</a> page so
+Paperless files it.</li></ol>
+<p class="mute">DocuSeal can't reach people outside your home network, because the Pi is not open to the internet.
+For IRS e-file signatures (Form 8879), use the signing step in your filing software instead.</p></div>"""
+        self.page("Signing", body, sess)
+
     def perdiem_section(self, sess, year: int) -> str:
         t = perdiem.totals(year)
         trips = [r for r in perdiem.load(year) if not r.get("removed")]
@@ -940,6 +1051,8 @@ passphrase in KeePassXC. Drives found now: {esc(", ".join(backup.usb_drives()) o
         body = f"""<div class="card"><form method="post" action="/settings?year={self.year()}">{self.csrf(sess)}
 <p><label><input type="checkbox" name="docassemble" {"checked" if s["docassemble"] else ""}> Run Docassemble
 (uses about 2 GB of memory)</label></p>
+<p><label><input type="checkbox" name="docuseal" {"checked" if s["docuseal"] else ""}> Run DocuSeal for signing
+documents (uses about 300 MB of memory)</label></p>
 <p><label>Time zone<br><input name="timezone" value="{esc(s["timezone"])}"></label></p>
 <p><label>AI model for sorting receipts<br><input name="ollama_model" value="{esc(s["ollama_model"])}"></label></p>
 <p><label>AI model for the assistant (Hermes)<br><select name="assistant_model">{self.model_options(s["assistant_model"])}</select></label></p>
@@ -959,6 +1072,7 @@ and so on) and the Tax Year field. Safe to run again.</p>
 <div class="card"><h2>Docassemble interview</h2><p>The checklist questions are also available as a
 Docassemble interview. {"Docassemble is on." if s["docassemble"] else "Turn Docassemble on above and press Start everything first."}</p>
 {self.button(sess, "/da-install", "Put the interview into Docassemble") if s["docassemble"] else ""}{self.job_note("da")}</div>
+{self.family_link_card(sess)}
 <div class="card"><h2>AI assistant (Hermes Desktop)</h2>{self.ai_status_html(s)}
 <p>To install everything in one step, run <code>taxsuite assistant-setup</code> in the Terminal, then open
 <b>Tax Suite Assistant</b> from the Desktop. The assistant gets no terminal, web or file tools, so it cannot run
@@ -980,19 +1094,7 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
         self.redirect(f"/?year={self.year()}", "Working on it.")
 
     def act_upload(self, form, sess, back: str = "/documents"):
-        inbox = vault.ensure_inbox(config.vault_path())
-        saved = 0
-        for name, data in form.get("_files", []):
-            clean = re.sub(r"[^A-Za-z0-9._ -]", "_", Path(name).name).strip() or "upload"
-            if not clean.lower().endswith((".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff")):
-                continue
-            target = inbox / clean
-            n = 1
-            while target.exists():
-                target = inbox / f"{Path(clean).stem} ({n}){Path(clean).suffix}"
-                n += 1
-            target.write_bytes(data or b"")
-            saved += 1
+        saved = filing.save_to_inbox(form.get("_files", []))
         self.redirect(f"{back}?year={self.year()}", f"{saved} file(s) sent to Paperless.")
 
     def act_sync(self, form, sess):
@@ -1262,6 +1364,7 @@ run <code>taxsuite logins</code> to see them, then save them in KeePassXC.</p></
     def act_settings(self, form, sess):
         s = config.load_settings()
         s["docassemble"] = form.get("docassemble") == "on"
+        s["docuseal"] = form.get("docuseal") == "on"
         tz = form.get("timezone", "").strip()
         if re.fullmatch(r"[A-Za-z_]+(/[A-Za-z_+-]+)*", tz):
             s["timezone"] = tz

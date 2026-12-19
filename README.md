@@ -46,7 +46,7 @@ It asks for your password (nothing shows while you type) and ends back at the pr
 with no red `E:` lines.
 
 **2. Download the two .deb files** into your Downloads folder with Chromium:
-`taxsuite-stack_1.1.0_all.deb` and `taxsuite_1.1.0_all.deb`.
+`taxsuite-stack_1.2.0_all.deb` and `taxsuite_1.2.0_all.deb`.
 
 **3. Go to the Downloads folder.**
 
@@ -58,7 +58,7 @@ cd ~/Downloads
 a few minutes.
 
 ```
-sudo apt install ./taxsuite-stack_1.1.0_all.deb ./taxsuite_1.1.0_all.deb
+sudo apt install ./taxsuite-stack_1.2.0_all.deb ./taxsuite_1.2.0_all.deb
 ```
 
 Answer `Y` if asked. The end of the output says:
@@ -215,6 +215,23 @@ Nothing is used before you approve it.
   how the farm is run).
 - **Keep or shred**: for each tax year, when its papers may usually be shredded. Nothing is
   ever deleted by the suite.
+
+## Ready to file, signing and family uploads
+
+- **Ready to file** (page): makes the year's summary packet and copies your income and deduction
+  forms into `~/TaxVault/<YEAR>/Ready-to-file`, for your filing software or your tax preparer.
+  The suite does not e-file: only IRS-approved software can. The page links to IRS Free File,
+  your IRS Online Account, Direct Pay, EFTPS, the Form 2290 e-file providers, your state's
+  tax site and UCR. It also lists the dates coming due in the next year (W-2s, returns,
+  extensions, IFTA quarters, Form 2290, UCR). Dates and links were checked on 2026-12-19;
+  check them again each year. Dates due in the next three weeks also show on Home.
+- **Signing** (page): DocuSeal, a free signing tool that runs on the Pi. Turn it on in
+  Settings and press Start everything. It opens at port 3000. Put PDFs to sign in
+  `~/TaxVault/To-sign`. People outside your home network can't reach it. For the IRS e-file
+  signature (Form 8879), use your filing software's own signing step.
+- **Family upload link** (Settings): a page where family members on your home Wi-Fi can send
+  photos and PDFs into the Paperless inbox without the panel password. They can only upload.
+  It is off until you turn it on, and making a new link stops the old one.
 
 ## AI assistant (Hermes Desktop), one step
 
